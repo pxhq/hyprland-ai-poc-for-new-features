@@ -1,0 +1,340 @@
+diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+index 25b1c04..b7d579e 100644
+--- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
++++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
+@@ -95,6 +95,11 @@ namespace {
+              const auto& gap = *sc<const Config::CCssGapData*>(v->data());
+              return p.setReserved(Desktop::CReservedArea(gap.m_top, gap.m_right, gap.m_bottom, gap.m_left));
+          }},
++        {"insets", []() -> ILuaConfigValue* { return new CLuaConfigCssGap(0); },
++         [](ILuaConfigValue* v, CMonitorRuleParser& p) {
++             const auto& gap = *sc<const Config::CCssGapData*>(v->data());
++             return p.setInsets(Desktop::CReservedArea(gap.m_top, gap.m_right, gap.m_bottom, gap.m_left));
++         }},
+         {"disabled", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); },
+          [](ILuaConfigValue* v, CMonitorRuleParser& p) {
+              p.rule().m_disabled = *sc<const Config::BOOL*>(v->data());
+@@ -190,6 +195,7 @@ namespace {
+         {"order", []() -> ILuaConfigValue* { return new CLuaConfigInt(0); }, LE::LAYER_RULE_EFFECT_ORDER},
+         {"above_lock", []() -> ILuaConfigValue* { return new CLuaConfigInt(0, 0, 2); }, LE::LAYER_RULE_EFFECT_ABOVE_LOCK},
+         {"no_screen_share", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }, LE::LAYER_RULE_EFFECT_NO_SCREEN_SHARE},
++        {"above_cursor", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }, LE::LAYER_RULE_EFFECT_ABOVE_CURSOR},
+     };
+ 
+     static_assert(sizeof(LAYER_RULE_EFFECT_DESCS) / sizeof(SLayerRuleEffectDesc) == LE::LAYER_RULE_EFFECT_LAST_STATIC - 1);
+diff --git a/src/config/shared/monitor/MonitorRule.cpp b/src/config/shared/monitor/MonitorRule.cpp
+index cbc7da6..b0676a7 100644
+--- a/src/config/shared/monitor/MonitorRule.cpp
++++ b/src/config/shared/monitor/MonitorRule.cpp
+@@ -12,8 +12,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
+     const auto SAME_BITNESS      = other.m_enable10bit == m_enable10bit;
+     const auto SAME_DRM_MODELINE = !std::memcmp(&m_drmMode, &other.m_drmMode, sizeof(m_drmMode));
+     const auto SAME_ENABLED      = other.m_disabled == m_disabled;
++    const auto SAME_INSETS       = m_insets == other.m_insets; // insets change the size
+ 
+-    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE)
++    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE || !SAME_INSETS)
+         return COMPARISON_NO_MATCH;
+ 
+     // Soft props
+diff --git a/src/config/shared/monitor/MonitorRule.hpp b/src/config/shared/monitor/MonitorRule.hpp
+index b5ebb48..1df39e6 100644
+--- a/src/config/shared/monitor/MonitorRule.hpp
++++ b/src/config/shared/monitor/MonitorRule.hpp
+@@ -53,6 +53,7 @@ namespace Config {
+         float                        m_sdrSaturation = 1.F; // SDR -> HDR
+         float                        m_sdrBrightness = 1.F; // SDR -> HDR
+         Desktop::CReservedArea       m_reservedArea;
++        Desktop::CReservedArea       m_insets;
+         std::string                  m_iccFile;
+ 
+         int                          m_supportsWideColor = 0;    // 0 - auto, 1 - force enable, -1 - force disable
+diff --git a/src/config/shared/monitor/Parser.cpp b/src/config/shared/monitor/Parser.cpp
+index 87b2780..92cc7e5 100644
+--- a/src/config/shared/monitor/Parser.cpp
++++ b/src/config/shared/monitor/Parser.cpp
+@@ -294,4 +294,9 @@ void CMonitorRuleParser::setMirror(const std::string& value) {
+ bool CMonitorRuleParser::setReserved(const Desktop::CReservedArea& value) {
+     m_rule.m_reservedArea = value;
+     return true;
++}
++
++bool CMonitorRuleParser::setInsets(const Desktop::CReservedArea& value) {
++    m_rule.m_insets = value;
++    return true;
+ }
+\ No newline at end of file
+diff --git a/src/config/shared/monitor/Parser.hpp b/src/config/shared/monitor/Parser.hpp
+index 1b3fce1..bd4c5a2 100644
+--- a/src/config/shared/monitor/Parser.hpp
++++ b/src/config/shared/monitor/Parser.hpp
+@@ -24,6 +24,7 @@ namespace Config {
+         void                       setDisabled();
+         void                       setMirror(const std::string& value);
+         bool                       setReserved(const Desktop::CReservedArea& value);
++        bool                       setInsets(const Desktop::CReservedArea& value);
+ 
+       private:
+         CMonitorRule m_rule;
+diff --git a/src/desktop/rule/layerRule/LayerRule.cpp b/src/desktop/rule/layerRule/LayerRule.cpp
+index fc571c1..1ed2c4f 100644
+--- a/src/desktop/rule/layerRule/LayerRule.cpp
++++ b/src/desktop/rule/layerRule/LayerRule.cpp
+@@ -61,7 +61,8 @@ static std::expected<LayerRuleEffectValue, std::string> parseLayerRuleEffect(CLa
+         case LAYER_RULE_EFFECT_BLUR_POPUPS:
+         case LAYER_RULE_EFFECT_DIM_AROUND:
+         case LAYER_RULE_EFFECT_XRAY:
+-        case LAYER_RULE_EFFECT_NO_SCREEN_SHARE: return truthy(raw);
++        case LAYER_RULE_EFFECT_NO_SCREEN_SHARE:
++        case LAYER_RULE_EFFECT_ABOVE_CURSOR: return truthy(raw);
+ 
+         case LAYER_RULE_EFFECT_ORDER: {
+             auto parsed = parseInt(EFFECT_NAME, raw);
+diff --git a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
+index 6a1007a..f5beeaa 100644
+--- a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
++++ b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
+@@ -31,7 +31,7 @@ CLayerRuleApplicator::CLayerRuleApplicator(PHLLS ls) : m_ls(ls) {
+ 
+ void CLayerRuleApplicator::resetProps(std::underlying_type_t<eRuleProperty> props, Types::eOverridePriority prio) {
+     std::apply([&](auto&... prop) { (resetRuleProp(prop, props, prio), ...); },
+-               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
++               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_aboveCursor, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
+ 
+     if (prio == Types::PRIORITY_WINDOW_RULE)
+         std::erase_if(m_otherProps.props, [props](const auto& el) { return !el.second || el.second->propMask & props; });
+@@ -100,6 +100,11 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
+                 m_noScreenShare.second |= rule->getPropertiesMask();
+                 break;
+             }
++            case LAYER_RULE_EFFECT_ABOVE_CURSOR: {
++                m_aboveCursor.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
++                m_aboveCursor.second |= rule->getPropertiesMask();
++                break;
++            }
+             case LAYER_RULE_EFFECT_ORDER: {
+                 m_order.first.set(std::get<int64_t>(value), Types::PRIORITY_WINDOW_RULE);
+                 m_order.second |= rule->getPropertiesMask();
+diff --git a/src/desktop/rule/layerRule/LayerRuleApplicator.hpp b/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
+index b208aac..e185c9c 100644
+--- a/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
++++ b/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
+@@ -53,6 +53,7 @@ namespace Desktop::Rule {
+         DEFINE_PROP(bool, dimAround, false)
+         DEFINE_PROP(bool, xray, false)
+         DEFINE_PROP(bool, noScreenShare, false)
++        DEFINE_PROP(bool, aboveCursor, false)
+ 
+         DEFINE_PROP(Config::INTEGER, order, 0)
+         DEFINE_PROP(Config::INTEGER, aboveLock, 0)
+diff --git a/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp b/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
+index 1739423..c428a5e 100644
+--- a/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
++++ b/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
+@@ -21,12 +21,13 @@ static const std::vector<std::string> EFFECT_STRINGS = {
+     "order",                  //
+     "above_lock",             //
+     "no_screen_share",        //
++    "above_cursor",           //
+     "__internal_last_static", //
+ };
+ 
+ // This is here so that if we change the rules, we get reminded to update
+ // the strings.
+-static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 11);
++static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 12);
+ 
+ CLayerRuleEffectContainer::CLayerRuleEffectContainer() : IEffectContainer<eLayerRuleEffect>(std::vector<std::string>{EFFECT_STRINGS}) {
+     ;
+diff --git a/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp b/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
+index e3b3d26..501136e 100644
+--- a/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
++++ b/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
+@@ -19,6 +19,7 @@ namespace Desktop::Rule {
+         LAYER_RULE_EFFECT_ORDER,
+         LAYER_RULE_EFFECT_ABOVE_LOCK,
+         LAYER_RULE_EFFECT_NO_SCREEN_SHARE,
++        LAYER_RULE_EFFECT_ABOVE_CURSOR,
+ 
+         LAYER_RULE_EFFECT_LAST_STATIC,
+     };
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 7775fca..44b3b12 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -921,6 +921,15 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+ 
+     m_pixelSize = m_size;
+ 
++    m_insets = RULE->m_insets;
++    if (hasInsets() && RULE->m_transform != WL_OUTPUT_TRANSFORM_NORMAL) {
++        LOG(Log::ERR, "Monitor {}: insets are not supported with a transform, ignoring them", m_name);
++        m_insets = {};
++    }
++
++    // the mode stays native, the desktop gets what is left inside the insets
++    m_pixelSize -= Vector2D{m_insets.left() + m_insets.right(), m_insets.top() + m_insets.bottom()};
++
+     m_output->state->setMaxBpc(RULE->m_enable10bit ? 10 : 8);
+ 
+     static constexpr auto formats10bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010});
+@@ -1665,6 +1674,19 @@ CBox CMonitor::logicalBox() const {
+     return {m_position, m_size};
+ }
+ 
++bool CMonitor::hasInsets() const {
++    return m_insets.left() > 0 || m_insets.right() > 0 || m_insets.top() > 0 || m_insets.bottom() > 0;
++}
++
++CBox CMonitor::insetBox() const {
++    return {m_insets.left(), m_insets.top(), m_pixelSize.x, m_pixelSize.y};
++}
++
++CRegion CMonitor::insetsRegion() const {
++    const auto OUTPUTSIZE = m_pixelSize + Vector2D{m_insets.left() + m_insets.right(), m_insets.top() + m_insets.bottom()};
++    return CRegion{0, 0, OUTPUTSIZE.x, OUTPUTSIZE.y}.subtract(CRegion{insetBox()});
++}
++
+ CBox CMonitor::logicalBoxMinusReserved() const {
+     return m_reservedArea.apply(logicalBox());
+ }
+@@ -1968,7 +1990,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
+         return reasons;
+     }
+ 
+-    if (PSURFACE->m_current.bufferSize != m_pixelSize || PSURFACE->m_current.transform != m_transform) {
++    if (hasInsets() || PSURFACE->m_current.bufferSize != m_pixelSize || PSURFACE->m_current.transform != m_transform) {
+         reasons |= DS_BLOCK_TRANSFORM;
+         if (!full)
+             return reasons;
+@@ -2203,6 +2225,17 @@ bool CMonitor::shouldUseSoftwareCursors() {
+     if (m_tearingState.activelyTearing)
+         return true;
+ 
++    // a hardware cursor is not moved by the insets, and is always above every layer
++    if (hasInsets())
++        return true;
++
++    for (auto const& lsl : m_layerSurfaceLayers) {
++        for (auto const& ls : lsl) {
++            if (ls && ls->m_ruleApplicator->aboveCursor().valueOrDefault())
++                return true;
++        }
++    }
++
+     if (*PINVISIBLE != 0)
+         return true;
+ 
+diff --git a/src/output/Monitor.hpp b/src/output/Monitor.hpp
+index c37e48c..a35095a 100644
+--- a/src/output/Monitor.hpp
++++ b/src/output/Monitor.hpp
+@@ -85,6 +85,7 @@ namespace Monitor {
+         drmModeModeInfo             m_customDrmMode = {};
+ 
+         Desktop::CReservedArea      m_reservedArea;
++        Desktop::CReservedArea      m_insets; // black margins, in output pixels. The desktop is drawn inside them.
+ 
+         CMonitorState               m_state;
+         CDamageRing                 m_damage;
+@@ -304,6 +305,9 @@ namespace Monitor {
+         virtual Hyprutils::Math::eTransform transform() const override;
+         virtual CBox                        logicalBox() const override;
+         virtual CBox                        logicalBoxMinusReserved() const override;
++        bool                                hasInsets() const;
++        CBox                                insetBox() const;     // where the desktop is drawn, in output buffer pixels
++        CRegion                             insetsRegion() const; // the margins, in output buffer pixels
+         virtual Vector2D                    middle() const override;
+         virtual void                        moveTo(const Vector2D& pos) override;
+         virtual bool                        enabled() const override;
+diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
+index cb2801c..408b783 100644
+--- a/src/render/OpenGL.cpp
++++ b/src/render/OpenGL.cpp
+@@ -899,7 +899,22 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+             }
+ 
+             g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
+-            setViewport(0, 0, PMONITOR->m_pixelSize.x, PMONITOR->m_pixelSize.y);
++
++            const auto INSETBOX = PMONITOR->insetBox();
++            if (PMONITOR->hasInsets()) {
++                // paint the margins black, and move the damage to where the desktop is drawn
++                setViewport(0, 0, ctx.m_data.outFB->m_size.x, ctx.m_data.outFB->m_size.y);
++                setCapStatus(GL_SCISSOR_TEST, true);
++                GLCALL(glClearColor(0.F, 0.F, 0.F, 1.F));
++                PMONITOR->insetsRegion().forEachRect([this, &ctx](const auto& RECT) {
++                    scissor(ctx, &RECT, false);
++                    GLCALL(glClear(GL_COLOR_BUFFER_BIT));
++                });
++                setCapStatus(GL_SCISSOR_TEST, false);
++                ctx.m_data.damage.translate(INSETBOX.pos());
++            }
++
++            setViewport(INSETBOX.x, INSETBOX.y, INSETBOX.width, INSETBOX.height);
+             g_pHyprRenderer->setProjectionType(ctx, RPT_OUTPUT);
+             ctx.m_data.transformDamage = true;
+ 
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index a748a54..f95f87e 100644
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -1023,6 +1023,10 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
+     if (!pLayer->mapped() || (!workspaceScene && !pLayer->acceptsInput()) || !pLayer->alphaNonZero())
+         return;
+ 
++    // on the monitor, above_cursor layers are drawn once, after the cursor
++    if (!workspaceScene && !lockscreen && pLayer->m_ruleApplicator->aboveCursor().valueOrDefault() != m_renderingAboveCursor)
++        return;
++
+     // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
+     if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && g_pSessionLockManager->isSessionLocked()) ||
+         (lockscreen && !pLayer->m_ruleApplicator->aboveLock().valueOrDefault()))
+@@ -2462,6 +2466,20 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+         Pointer::mgr()->renderSoftwareCursorsFor(ctx, pMonitor->m_self.lock(), NOW, ctx.m_data.damage);
+     }
+ 
++    // above_cursor layers go over everything, cursor and drag icon included
++    if (!g_pSessionLockManager->isSessionLocked()) {
++        m_renderingAboveCursor = true;
++        for (const bool POPUPS : {false, true}) {
++            for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
++                for (auto const& ls : lsl) {
++                    if (ls && ls->m_ruleApplicator->aboveCursor().valueOrDefault())
++                        renderLayer(ctx, ls.lock(), pMonitor, NOW, POPUPS, false, false);
++                }
++            }
++        }
++        m_renderingAboveCursor = false;
++    }
++
+     if (pMonitor->m_dpmsBlackOpacity->value() != 0.F) {
+         // render the DPMS black if we are animating
+         CRectPassElement::SRectData data;
+@@ -2490,6 +2508,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+ 
+     Event::bus()->m_events.render.stage.emit({RENDER_POST, pMonitor, std::nullopt});
+ 
++    if (pMonitor->hasInsets()) {
++        // the desktop is drawn moved by the insets, and the margins are repainted every frame
++        frameDamage.translate(pMonitor->insetBox().pos());
++        frameDamage.add(pMonitor->insetsRegion());
++    }
++
+     pMonitor->m_output->state->addDamage(frameDamage);
+     bool submitted = true;
+     if (commit)
+diff --git a/src/render/Renderer.hpp b/src/render/Renderer.hpp
+index a5307fa..0fd7a87 100644
+--- a/src/render/Renderer.hpp
++++ b/src/render/Renderer.hpp
+@@ -340,7 +340,8 @@ namespace Render {
+         friend class CMonitorScene;
+ 
+       private:
+-        bool m_renderingMonitor = false;
++        bool m_renderingMonitor     = false;
++        bool m_renderingAboveCursor = false;
+ 
+         bool shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
+         void renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
