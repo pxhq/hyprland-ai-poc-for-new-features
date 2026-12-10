@@ -378,7 +378,7 @@ hl.monitor({
     scale    = 1,
 })
 
--- Feature 2 (patched Hyprland only): output insets done by the compositor.
+-- Patched Hyprland only: output insets, done by the compositor.
 hl.monitor({ output = "Virtual-1", mode = "1280x800", position = "0x0", scale = 1,
              insets = { bottom = 30, left = 50 } })
 hl.monitor({ output = "Virtual-2", mode = "640x480", position = "auto", scale = 1,

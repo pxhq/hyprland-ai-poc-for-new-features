@@ -23,14 +23,14 @@ index 25b1c04..b7d579e 100644
  
      static_assert(sizeof(LAYER_RULE_EFFECT_DESCS) / sizeof(SLayerRuleEffectDesc) == LE::LAYER_RULE_EFFECT_LAST_STATIC - 1);
 diff --git a/src/config/shared/monitor/MonitorRule.cpp b/src/config/shared/monitor/MonitorRule.cpp
-index cbc7da6..b0676a7 100644
+index cbc7da6..b9d6c9b 100644
 --- a/src/config/shared/monitor/MonitorRule.cpp
 +++ b/src/config/shared/monitor/MonitorRule.cpp
 @@ -12,8 +12,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
      const auto SAME_BITNESS      = other.m_enable10bit == m_enable10bit;
      const auto SAME_DRM_MODELINE = !std::memcmp(&m_drmMode, &other.m_drmMode, sizeof(m_drmMode));
      const auto SAME_ENABLED      = other.m_disabled == m_disabled;
-+    const auto SAME_INSETS       = m_insets == other.m_insets; // insets change the size
++    const auto SAME_INSETS       = m_insets == other.m_insets;
  
 -    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE)
 +    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE || !SAME_INSETS)
@@ -276,7 +276,7 @@ index cb2801c..408b783 100644
              ctx.m_data.transformDamage = true;
  
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index a748a54..f95f87e 100644
+index a748a54..bfc1fc3 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
 @@ -1023,6 +1023,10 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
@@ -290,28 +290,42 @@ index a748a54..f95f87e 100644
      // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
      if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && g_pSessionLockManager->isSessionLocked()) ||
          (lockscreen && !pLayer->m_ruleApplicator->aboveLock().valueOrDefault()))
-@@ -2462,6 +2466,20 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+@@ -1183,6 +1187,24 @@ void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLoc
+         &renderdata);
+ }
+ 
++void IHyprRenderer::renderAboveCursorLayers(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time) {
++    if (g_pSessionLockManager->isSessionLocked())
++        return;
++
++    m_renderingAboveCursor = true;
++    for (const bool POPUPS : {false, true}) {
++        for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
++            for (auto const& ls : lsl) {
++                if (!ls || !ls->m_ruleApplicator->aboveCursor().valueOrDefault())
++                    continue;
++
++                renderLayer(ctx, ls.lock(), pMonitor, time, POPUPS);
++            }
++        }
++    }
++    m_renderingAboveCursor = false;
++}
++
+ void IHyprRenderer::renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode) {
+     renderBackground(ctx, pMonitor);
+ 
+@@ -2462,6 +2484,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
          Pointer::mgr()->renderSoftwareCursorsFor(ctx, pMonitor->m_self.lock(), NOW, ctx.m_data.damage);
      }
  
 +    // above_cursor layers go over everything, cursor and drag icon included
-+    if (!g_pSessionLockManager->isSessionLocked()) {
-+        m_renderingAboveCursor = true;
-+        for (const bool POPUPS : {false, true}) {
-+            for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
-+                for (auto const& ls : lsl) {
-+                    if (ls && ls->m_ruleApplicator->aboveCursor().valueOrDefault())
-+                        renderLayer(ctx, ls.lock(), pMonitor, NOW, POPUPS, false, false);
-+                }
-+            }
-+        }
-+        m_renderingAboveCursor = false;
-+    }
++    renderAboveCursorLayers(ctx, pMonitor, NOW);
 +
      if (pMonitor->m_dpmsBlackOpacity->value() != 0.F) {
          // render the DPMS black if we are animating
          CRectPassElement::SRectData data;
-@@ -2490,6 +2508,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+@@ -2490,6 +2515,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
  
      Event::bus()->m_events.render.stage.emit({RENDER_POST, pMonitor, std::nullopt});
  
@@ -325,10 +339,10 @@ index a748a54..f95f87e 100644
      bool submitted = true;
      if (commit)
 diff --git a/src/render/Renderer.hpp b/src/render/Renderer.hpp
-index a5307fa..0fd7a87 100644
+index a5307fa..030f612 100644
 --- a/src/render/Renderer.hpp
 +++ b/src/render/Renderer.hpp
-@@ -340,7 +340,8 @@ namespace Render {
+@@ -340,10 +340,12 @@ namespace Render {
          friend class CMonitorScene;
  
        private:
@@ -338,3 +352,7 @@ index a5307fa..0fd7a87 100644
  
          bool shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
          void renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
++        void renderAboveCursorLayers(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time);
+         void renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode);
+         bool bindOffMain(CRenderContext& ctx);
+         void bindBackOnMain(CRenderContext& ctx);

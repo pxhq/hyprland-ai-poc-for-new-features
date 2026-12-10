@@ -1,6 +1,6 @@
-// POC: per-output black insets (feature 2) and a black top bar with a
-// clock (feature 1), on every screen. They take pointer input and do
-// nothing with it, so nothing under them can be reached.
+// POC: per-output black insets and a black top bar with a clock, on every
+// screen. They take pointer input and do nothing with it, so nothing under
+// them can be reached.
 import Quickshell
 import QtQuick
 
