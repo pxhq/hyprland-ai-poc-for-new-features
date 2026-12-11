@@ -91,20 +91,19 @@ index fc571c1c7..6abe33a74 100644
          case LAYER_RULE_EFFECT_ORDER: {
              auto parsed = parseInt(EFFECT_NAME, raw);
 diff --git a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
-index 6a1007a1a..2412a728e 100644
+index 6a1007a1a..f96e64bad 100644
 --- a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
 +++ b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
-@@ -31,7 +31,8 @@ CLayerRuleApplicator::CLayerRuleApplicator(PHLLS ls) : m_ls(ls) {
+@@ -31,7 +31,7 @@ CLayerRuleApplicator::CLayerRuleApplicator(PHLLS ls) : m_ls(ls) {
  
  void CLayerRuleApplicator::resetProps(std::underlying_type_t<eRuleProperty> props, Types::eOverridePriority prio) {
      std::apply([&](auto&... prop) { (resetRuleProp(prop, props, prio), ...); },
 -               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
-+               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_inInsets, m_order, m_aboveLock, m_ignoreAlpha,
-+                                     m_animationStyle));
++               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_inInsets, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
  
      if (prio == Types::PRIORITY_WINDOW_RULE)
          std::erase_if(m_otherProps.props, [props](const auto& el) { return !el.second || el.second->propMask & props; });
-@@ -100,6 +101,11 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
+@@ -100,6 +100,11 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
                  m_noScreenShare.second |= rule->getPropertiesMask();
                  break;
              }
@@ -473,7 +472,7 @@ index 72e24d708..1d78ee116 100644
              SP<Aquamarine::IBuffer> cursorFrontBuffer;
          };
 diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
-index cb2801c52..db3e3b382 100644
+index cb2801c52..c8605aa66 100644
 --- a/src/render/OpenGL.cpp
 +++ b/src/render/OpenGL.cpp
 @@ -27,6 +27,7 @@
@@ -508,12 +507,14 @@ index cb2801c52..db3e3b382 100644
              g_pHyprRenderer->setProjectionType(ctx, RPT_OUTPUT);
              ctx.m_data.transformDamage = true;
  
-@@ -913,6 +929,44 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+@@ -913,6 +929,46 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
  
              blend(true);
  
-+            // in_insets layers are drawn in their margin, over the black, and clipped by it. Not on the lock screen.
-+            if (PMONITOR->hasInsets() && !g_pSessionLockManager->isSessionLocked()) {
++            // in_insets layers are drawn in their margin, over the black, and clipped by it.
++            // While the session is locked, only those with the above_lock rule.
++            if (PMONITOR->hasInsets()) {
++                const bool LOCKED       = g_pSessionLockManager->isSessionLocked();
 +                const auto OUTPUTSIZE   = ctx.m_data.outFB->m_size;
 +                const auto SAVEDSURFACE = ctx.m_data.surface;
 +                const auto SAVEDWINDOW  = ctx.m_data.currentWindow;
@@ -527,7 +528,7 @@ index cb2801c52..db3e3b382 100644
 +
 +                for (auto const& lsl : PMONITOR->m_layerSurfaceLayers) {
 +                    for (auto const& ls : lsl) {
-+                        if (!ls || !ls->mapped() || !ls->inInsets())
++                        if (!ls || !ls->mapped() || !ls->inInsets() || (LOCKED && ls->m_ruleApplicator->aboveLock().valueOrDefault() == 0))
 +                            continue;
 +
 +                        const auto SURFACE = ls->m_layerSurface->m_surface.lock();

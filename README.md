@@ -8,7 +8,7 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
-Patch against **Hyprland v0.57.2**: 19 files, +213 / −20 lines.
+Patch against **Hyprland v0.57.2**: 19 files, +214 / −20 lines.
 
 This is the second iteration. The first one, quicker and dirtier, is on the
 branch [`first-iteration`](https://github.com/pxhq/hyprland-ai-poc-for-new-features/tree/first-iteration): it drew the bar above
@@ -50,8 +50,14 @@ hl.layer_rule({ match = { namespace = "^my-bar$" }, in_insets = true })
 - The pointer never enters a margin, so the layer cannot be clicked. It is
   meant for look-only layers, like an indicator bar.
 - If its edge has no margin, it is a normal layer again.
-- It is off by default. It is not drawn while the session is locked; this was
-  not tested.
+- It is off by default.
+- While the session is locked, it is drawn only if the layer also has the
+  existing `above_lock` rule (1 or 2). The pointer still never reaches it
+  (keyboard focus on the lock screen was not checked).
+
+```lua
+hl.layer_rule({ match = { namespace = "^my-bar$" }, in_insets = true, above_lock = 1 })
+```
 
 ## Screenshots
 
@@ -78,7 +84,8 @@ The test app (`tools/menu-test/`) opens two kinds of menus (xdg popups):
   insets. The swapchain size still comes from the mode (`Monitor.cpp`).
 - In `CHyprOpenGLImpl::end()`, the final copy to the output buffer is moved by
   the left and top insets, and the margins are cleared to black. Then the
-  `in_insets` layers are drawn in their margins, over the black. The frame
+  `in_insets` layers are drawn in their margins, over the black (while the
+  session is locked, only those with `above_lock`). The frame
   damage sent to the output is moved the same way (`OpenGL.cpp`, `Renderer.cpp`).
 - `in_insets` layers are skipped by the normal pass, placed in their margin by
   `arrangeLayerArray()`, and skipped by the hit tests.
@@ -129,6 +136,7 @@ test; *script* means Claude ran and checked it with scripts in the VM
 | Red menu that may not be moved | Cut at the edge of the desktop; the bar stays whole | human |
 | Opening and closing menus next to the bar | The bar does not change: by eye, and in a screen recording of its area (the frames are identical) | human, then script for the frame comparison |
 | YouTube fullscreen in Firefox | Bar and margins stay visible, with no hook in the config | human |
+| Session locked by a small test client (Quickshell `WlSessionLock`, not hyprlock) | A bar without `above_lock` is hidden; a bar with `above_lock = 1` stays in its margin | human |
 | Absolute pointers: a fake absolute mouse and a fake tablet pen (uinput), 8 points each | All within 1 px, margins included | script |
 
 (\*) virtio-gpu hides its cursor planes from atomic clients that do not set
@@ -164,4 +172,4 @@ tested with `AQ_NO_ATOMIC=1`.
 - Only scale 1 was tested. Insets are in output pixels.
 - No unit or `hyprtester` tests, and no wiki page.
 - Not tested: real hardware, multi-GPU, HDR, screen sharing, screenshots taken
-  inside the session, mirrored outputs, the lock screen.
+  inside the session, mirrored outputs, a real lock screen app such as hyprlock.
