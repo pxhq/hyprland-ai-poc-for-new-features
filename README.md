@@ -1,9 +1,10 @@
 # Hyprland POC: output insets, and a bar that lives in a margin
 
 > **Honesty notice.** The code, the config and this README were written by
-> Claude (Anthropic's Claude Opus 5.5), an AI. The ideas, the use cases and
-> all visual testing come from a human (the repository owner), who watched each
-> test in a VM and reported what he saw. This is a throwaway proof of concept,
+> Claude (Anthropic's Claude Opus 5.5), an AI. The ideas and the use cases come
+> from a human (the repository owner). He watched most tests in a VM and
+> reported what he saw; the others were run and checked by Claude with scripts,
+> as marked in the table of tests. This is a throwaway proof of concept,
 > made to show what is being asked for. It is not a pull request and will not
 > be maintained.
 
@@ -130,22 +131,23 @@ The main key is ALT, because the host desktop keeps SUPER.
 
 ## What was tested
 
-All tests were seen by a human in an Arch Linux VM (QEMU/KVM, virtio-gpu with
-3D, SPICE), with two outputs: 1280×800 and 640×480. **Nothing was tested on
-real hardware.**
+All tests were run in an Arch Linux VM (QEMU/KVM, virtio-gpu with 3D, SPICE),
+with two outputs: 1280×800 and 640×480. **Nothing was tested on real
+hardware.** In the last column, *human* means the repository owner watched the
+test; *script* means Claude ran and checked it with scripts in the VM
+(`hyprctl`, debugfs, fake input devices), and no human watched it.
 
-| Test | Result |
-|---|---|
-| 8 inset settings (none, one edge, each edge, unequal), changed live with `hl.monitor` | Right desktop size; bar, cursor in the middle and at the 4 edges as expected |
-| Two outputs with different insets | Each output has its own |
-| Mode | Stays native (1280×800); the desktop is 1230×750, with no scaling and sharp text |
-| Bars anchored at the bottom, left and right | Each in its margin. On an edge with no margin, a normal layer. A bar asking for 60 px gets the 30 px of its margin |
-| Cursor plane (\*) | Moved by the insets; painted near an edge with a margin; stays on the plane near an edge without |
-| Drag icon | Cut at the edge of the desktop, above the bottom bar. Against the top bar: seen with the local fix of the drag icon bug (see below) |
-| Red menu that may not be moved | Cut at the edge of the desktop; the bar stays whole |
-| Opening and closing menus next to the bar | The bar does not change: in a screen recording of its area, the frames are identical |
-| YouTube fullscreen in Firefox | Bar and margins stay visible, with no hook in the config |
-| Absolute pointers: a fake absolute mouse and a fake tablet pen (uinput), 8 points each | All within 1 px, margins included |
+| Test | Result | Checked by |
+|---|---|---|
+| 8 inset settings (none, one edge, each edge, unequal), changed live with `hl.monitor` | Right desktop size; bar, cursor in the middle and at the 4 edges as expected | script |
+| Mode | Stays native (1280×800); the desktop is 1230×750, with no scaling and sharp text | human |
+| Bars anchored at the bottom, left and right | Each in its margin. On an edge with no margin, a normal layer. A bar asking for 60 px gets the 30 px of its margin | script |
+| Cursor plane (\*) | Moved by the insets; painted near an edge with a margin; stays on the plane near an edge without | script |
+| Drag icon | Cut at the edge of the desktop, above the bottom bar. Against the top bar: seen with the local fix of the drag icon bug (see below) | human |
+| Red menu that may not be moved | Cut at the edge of the desktop; the bar stays whole | human |
+| Opening and closing menus next to the bar | The bar does not change: by eye, and in a screen recording of its area (the frames are identical) | human, then script for the frame comparison |
+| YouTube fullscreen in Firefox | Bar and margins stay visible, with no hook in the config | human |
+| Absolute pointers: a fake absolute mouse and a fake tablet pen (uinput), 8 points each | All within 1 px, margins included | script |
 
 (\*) virtio-gpu hides its cursor planes from atomic clients that do not set
 `DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT`, and aquamarine does not set it. So in
