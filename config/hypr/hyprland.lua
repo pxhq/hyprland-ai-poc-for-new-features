@@ -379,13 +379,18 @@ hl.monitor({
 })
 
 -- Patched Hyprland only: output insets, done by the compositor.
+-- The top inset of Virtual-1 is where the bar lives (rule in_insets, below).
 hl.monitor({ output = "Virtual-1", mode = "1280x800", position = "0x0", scale = 1,
-             insets = { bottom = 30, left = 50 } })
-hl.monitor({ output = "Virtual-2", mode = "640x480", position = "auto", scale = 1,
+             insets = { top = 20, bottom = 30, left = 50 } })
+-- Positions are those of the desktops. For absolute pointers (the VM mouse, touch screens,
+-- tablets), the whole images (margins included) must sit like in the viewer: side by side,
+-- tops aligned. Virtual-1 image: x -50..1230, y -20..780. Virtual-2 image: x 1230..1870, y -20..460.
+hl.monitor({ output = "Virtual-2", mode = "640x480", position = "1230x20", scale = 1,
              insets = { top = 40, right = 60 } })
 
--- Patched Hyprland only: the bar is drawn over everything, cursor and drag icon included.
-hl.layer_rule({ name = "poc-bar-above-cursor", match = { namespace = "^poc-bar$" }, above_cursor = true })
+-- Patched Hyprland only: the bar lives in the inset of the
+-- edge it is anchored to, outside of the desktop. Nothing of the desktop reaches it.
+hl.layer_rule({ name = "poc-bar-in-insets", match = { namespace = "^poc-bar$" }, in_insets = true })
 
 -- Plain light background, so black margins and the bar are easy to see.
 hl.config({
@@ -405,12 +410,8 @@ hl.config({
     },
 })
 
--- No forced software cursor: the patched Hyprland switches to it by itself
--- on outputs with insets or with an above_cursor layer.
-
--- Workaround: a closing popup fades out ABOVE the top layer (over the bar).
--- See Renderer.cpp (v0.57.2) line ~1352: FADEOUT_PLANE_POPUP is drawn last.
-hl.animation({ leaf = "fadePopupsOut", enabled = false })
+-- No forced software cursor: the patched Hyprland uses the cursor plane, moved
+-- by the insets, and paints the cursor only when it reaches an inset.
 
 -- Square corners: rounded corners show the background at the screen edges.
 hl.config({
@@ -419,15 +420,10 @@ hl.config({
     },
 })
 
--- Fullscreen stays under the bar: Hyprland keeps the window maximized
--- (internal = 1) while the app is told it is fullscreen (client = 2).
-hl.on("window.fullscreen", function (w)
-    if w and w.fullscreen == 2 then
-        hl.dispatch(hl.dsp.window.fullscreen_state({ window = w, internal = 1, client = 2, action = "set" }))
-    end
-end)
-
 hl.on("hyprland.start", function ()
     hl.exec_cmd("quickshell")
-    hl.exec_cmd("spice-vdagent")  -- VM only: mouse with two virtual screens
+    -- No spice-vdagent in the VM: under Hyprland it finds only one of the two screens
+    -- ("1/2 displays found") and sends screen-2 positions into screen 1. Without it,
+    -- SPICE sends relative moves, like a real mouse (release it with the key shown in the
+    -- viewer's title bar).
 end)
