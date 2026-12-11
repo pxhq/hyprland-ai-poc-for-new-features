@@ -4,26 +4,10 @@
 > Claude (Anthropic's Claude Opus 5.5), an AI. The ideas, the use cases and
 > all visual testing come from a human (the repository owner), who watched each
 > test in a VM and reported what he saw. This is a throwaway proof of concept,
-> made to show what is being asked for. It is not a pull request and will not
+> made as a demonstration. It is not a pull request and will not
 > be maintained.
 
 Patch against **Hyprland v0.57.2**: 15 files, about +115 lines.
-
-## What is asked
-
-Two features that a desktop shell cannot get today from config alone:
-
-- **Black margins per output** (`insets`), drawn by the compositor. Uses: a
-  look (on an OLED screen, black margins look like part of the bezel), or an
-  external screen that cuts off its edges. Black by default; a setting for the
-  colour would be welcome.
-- **A layer drawn above the cursor and the drag icon** (`above_cursor`), so
-  that they pass under a look-only bar and are cut at its edge, as at the edge
-  of the screen. Use: an indicator bar that looks like part of the hardware on
-  an OLED laptop.
-
-This repository only shows that both can be done. The question for the Hyprland
-team: would you accept them, and how would you rather design them?
 
 ## What it adds
 
@@ -84,16 +68,6 @@ The test app (`tools/menu-test/`) opens two kinds of menus (xdg popups):
   Real toolkits allow moves: GTK popovers, for example, ask for flip and slide.
 
 ![Green menu opened below the bar; red menu hidden under the bar](media/menus-near-bar.png)
-
-### The popup bug, on video
-
-![Video: a closing menu is drawn over the bar](media/popup-close-over-bar.gif)
-
-*Also as MP4: [media/popup-close-over-bar.mp4](media/popup-close-over-bar.mp4).
-Recorded in the VM with `wf-recorder`, on the patched build, but with the
-`above_cursor` rule turned off, so the bar is a plain top layer as in stock
-Hyprland, and with the fade-out of popups turned on. See
-[A bug found on the way](#a-bug-found-on-the-way-stock-v0572).*
 
 ## How the patch works (short)
 
@@ -173,43 +147,3 @@ Fullscreen under the bar uses no patch, only a Lua hook in the config:
   hardware cursor is drawn on top of everything.
 - No unit or `hyprtester` tests, and no wiki page.
 - Not tested: real hardware, multi-GPU, HDR, screen sharing, the lock screen.
-
-## Another design worth considering
-
-The main cost of this POC is the software cursor. It could be avoided:
-
-- For insets, the hardware cursor can stay. It only has to be moved by the
-  insets (its position comes from `getCursorPosForMonitor()`), and its image cut
-  where it would cover a margin.
-- For the bar, the cursor does not have to go under it: it can stop at the
-  bar's edge, as at the edge of the screen. The bar is then a top margin in
-  which one layer is allowed to draw. Windows, popups, the cursor and drag
-  icons already stop at the edge of a margin, so `above_cursor` and the
-  software cursor are no longer needed.
-
-None of this is in the POC.
-
-## A bug found on the way (stock v0.57.2)
-
-When a popup closes, its fade-out snapshot is drawn after every layer
-(`src/render/Renderer.cpp`, around line 1352). A popup that was under a top
-layer is shown over it while it fades out: about 0.2 s in the video above (12
-to 14 frames at 60 fps, the first ones fully opaque). It was first seen on an
-unpatched v0.57.2, before the patch was written. On `main`, the code was read
-on 2026-12-10, not run: it is the same (line 1366).
-
-To see it:
-
-1. Use Hyprland with its default animations. With this repository's config,
-   comment out the `fadePopupsOut` line and the `above_cursor` rule in
-   `config/hypr/hyprland.lua`.
-2. Put a top layer at the top of the screen, like the bar in
-   `config/quickshell/`.
-3. Run `tools/menu-test/`, move its window right under the bar, keep the ↑
-   arrow, and click the red button: its menu opens above, hidden under the bar.
-4. Click the red button again: while the menu fades out, it shows over the bar.
-
-Workaround in the config: `hl.animation({ leaf = "fadePopupsOut", enabled = false })`.
-
-With the patch, an `above_cursor` layer is drawn after these snapshots, so the
-bug does not show on such a layer. It is hidden there, not fixed.
