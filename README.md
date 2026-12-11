@@ -5,7 +5,7 @@
 > from a human (the repository owner). He watched most tests in a VM and
 > reported what he saw; the others were run and checked by Claude with scripts,
 > as marked in the table of tests. This is a throwaway proof of concept,
-> made to show what is being asked for. It is not a pull request and will not
+> made as a demonstration. It is not a pull request and will not
 > be maintained.
 
 Patch against **Hyprland v0.57.2**: 19 files, +213 / −20 lines.
@@ -13,24 +13,6 @@ Patch against **Hyprland v0.57.2**: 19 files, +213 / −20 lines.
 This is the second iteration. The first one, quicker and dirtier, is on the
 branch [`first-iteration`](https://github.com/pxhq/hyprland-ai-poc-for-new-features/tree/first-iteration): it drew the bar above
 the cursor (`above_cursor`) and forced the software cursor. This one does not.
-
-## What is asked
-
-Two features that a desktop shell cannot get today from config alone:
-
-- **Black margins per output** (`insets`), drawn by the compositor. Uses: a
-  look (on an OLED screen, black margins look like part of the bezel), or an
-  external screen that cuts off its edges. Black by default; a setting for the
-  colour would be welcome.
-- **A layer that lives in a margin** (`in_insets`), outside of the desktop. Use:
-  an indicator bar that looks like part of the hardware on an OLED laptop.
-  Windows, popups, the cursor and drag icons stop at the edge of the desktop,
-  so nothing ever covers the bar.
-
-This repository only shows that both can be done. The question for the Hyprland
-team: would you accept them, and how would you rather design them?
-
-Related: [hyprwm/Hyprland#11462](https://github.com/hyprwm/Hyprland/issues/11462), "Add overscan support".
 
 ## What it adds
 
@@ -143,7 +125,7 @@ test; *script* means Claude ran and checked it with scripts in the VM
 | Mode | Stays native (1280×800); the desktop is 1230×750, with no scaling and sharp text | human |
 | Bars anchored at the bottom, left and right | Each in its margin. On an edge with no margin, a normal layer. A bar asking for 60 px gets the 30 px of its margin | script |
 | Cursor plane (\*) | Moved by the insets; painted near an edge with a margin; stays on the plane near an edge without | script |
-| Drag icon | Cut at the edge of the desktop, above the bottom bar. Against the top bar: seen with the local fix of the drag icon bug (see below) | human |
+| Drag icon | Cut at the edge of the desktop, above the bottom bar. Against the top bar: seen only with a local change that is not in this patch | human |
 | Red menu that may not be moved | Cut at the edge of the desktop; the bar stays whole | human |
 | Opening and closing menus next to the bar | The bar does not change: by eye, and in a screen recording of its area (the frames are identical) | human, then script for the frame comparison |
 | YouTube fullscreen in Firefox | Bar and margins stay visible, with no hook in the config | human |
@@ -163,9 +145,18 @@ tested with `AQ_NO_ATOMIC=1`.
 - The margins are repainted and sent as damage on every frame. It is simple,
   but does a bit of extra work.
 - The margin colour is hard-coded to black.
+- A screen shader set by the user is not applied to the margins and to
+  `in_insets` layers: they are drawn after it.
+- The top-left corner belongs to both the top and the left margin, so a top bar
+  and a left bar overlap there (same for the other corners).
+- A tiny margin with a scale above 1 can round to a layer size of 0.
+- A tablet mapped to one output, with a margin on the side of a neighbouring
+  output, may move the cursor onto that output. Absolute devices need the whole
+  images side by side, while relative mice need the desktops to touch.
 - Touch screens: `Touch.cpp` has its own mapping, not changed. Not tested.
 - Right after `hl.monitor` is applied again, the cursor stays painted until the
-  next move. This may be stock Hyprland; it was not checked.
+  next move. Probably because the patch only checks whether the cursor touches a
+  margin when the cursor moves (read in the code, not checked).
 - `hyprctl monitors` shows the reduced size as the resolution and does not
   show the insets.
 - Insets are not checked against the mode: insets as large as the output give
@@ -173,47 +164,4 @@ tested with `AQ_NO_ATOMIC=1`.
 - Only scale 1 was tested. Insets are in output pixels.
 - No unit or `hyprtester` tests, and no wiki page.
 - Not tested: real hardware, multi-GPU, HDR, screen sharing, screenshots taken
-  inside the session, the lock screen.
-
-## Bugs found on the way (stock v0.57.2)
-
-### A closing popup is drawn over the top layers
-
-![Video: a closing menu is drawn over the bar](media/popup-close-over-bar.gif)
-
-*Also as MP4: [media/popup-close-over-bar.mp4](media/popup-close-over-bar.mp4).
-Recorded with the first iteration, with its `above_cursor` rule turned off, so
-the bar is a plain top layer as in stock Hyprland, and with the fade-out of
-popups turned on.*
-
-When a popup closes, its fade-out snapshot is drawn after every layer
-(`src/render/Renderer.cpp`, around line 1352). A popup that was under a top
-layer is shown over it while it fades out: about 0.2 s in the video (12 to 14
-frames at 60 fps, the first ones fully opaque). It was first seen on an
-unpatched v0.57.2. On `main`, the code was read on 2026-12-10, not run: it is
-the same (line 1366).
-
-To see it:
-
-1. Use Hyprland with its default animations.
-2. Put a top layer at the top of the screen, like the bar in
-   `config/quickshell/`, without the `in_insets` rule.
-3. Run `tools/menu-test/`, move its window right under the bar, keep the ↑
-   arrow, and click the red button: its menu opens above, hidden under the bar.
-4. Click the red button again: while the menu fades out, it shows over the bar.
-
-Workaround in the config: `hl.animation({ leaf = "fadePopupsOut", enabled = false })`.
-
-An `in_insets` bar is drawn outside of the desktop, so the bug does not reach
-it. It is avoided there, not fixed.
-
-### The offset of a drag icon is lost
-
-An app can place its drag icon away from the cursor with `wl_surface.offset`
-(GTK 4 does it, seen with `WAYLAND_DEBUG`: `offset(-120, -120)`, then
-`attach(buffer, 0, 0)`). Since `wl_surface` version 5, the x and y of `attach`
-must be 0 and do not move the surface. But Hyprland's `attach` handler
-(`Compositor.cpp`) writes them into the pending offset, which erases the offset
-just asked for. So the icon always shows at the bottom right of the cursor.
-This was read on `main` on 2026-12-10, not run there. With a local fix (not in
-this patch), the icon showed where GTK asked.
+  inside the session, mirrored outputs, the lock screen.
