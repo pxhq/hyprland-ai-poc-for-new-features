@@ -1,5 +1,5 @@
 diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
-index 25b1c04f8..b0577c2c1 100644
+index 25b1c04f8..b1ebab5a9 100644
 --- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
 +++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
 @@ -95,6 +95,11 @@ namespace {
@@ -14,10 +14,11 @@ index 25b1c04f8..b0577c2c1 100644
          {"disabled", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); },
           [](ILuaConfigValue* v, CMonitorRuleParser& p) {
               p.rule().m_disabled = *sc<const Config::BOOL*>(v->data());
-@@ -190,6 +195,7 @@ namespace {
+@@ -190,6 +195,8 @@ namespace {
          {"order", []() -> ILuaConfigValue* { return new CLuaConfigInt(0); }, LE::LAYER_RULE_EFFECT_ORDER},
          {"above_lock", []() -> ILuaConfigValue* { return new CLuaConfigInt(0, 0, 2); }, LE::LAYER_RULE_EFFECT_ABOVE_LOCK},
          {"no_screen_share", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }, LE::LAYER_RULE_EFFECT_NO_SCREEN_SHARE},
++        {"above_cursor", []() -> ILuaConfigValue* { return new CLuaConfigInt(0, 0, 2); }, LE::LAYER_RULE_EFFECT_ABOVE_CURSOR},
 +        {"in_insets", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }, LE::LAYER_RULE_EFFECT_IN_INSETS},
      };
  
@@ -77,7 +78,7 @@ index 1b3fce142..bd4c5a272 100644
        private:
          CMonitorRule m_rule;
 diff --git a/src/desktop/rule/layerRule/LayerRule.cpp b/src/desktop/rule/layerRule/LayerRule.cpp
-index fc571c1c7..6abe33a74 100644
+index fc571c1c7..de5d25dba 100644
 --- a/src/desktop/rule/layerRule/LayerRule.cpp
 +++ b/src/desktop/rule/layerRule/LayerRule.cpp
 @@ -61,7 +61,8 @@ static std::expected<LayerRuleEffectValue, std::string> parseLayerRuleEffect(CLa
@@ -90,23 +91,42 @@ index fc571c1c7..6abe33a74 100644
  
          case LAYER_RULE_EFFECT_ORDER: {
              auto parsed = parseInt(EFFECT_NAME, raw);
+@@ -69,6 +70,12 @@ static std::expected<LayerRuleEffectValue, std::string> parseLayerRuleEffect(CLa
+                 return std::unexpected(parsed.error());
+             return *parsed;
+         }
++        case LAYER_RULE_EFFECT_ABOVE_CURSOR: {
++            auto parsed = parseInt(EFFECT_NAME, raw);
++            if (!parsed)
++                return std::unexpected(parsed.error());
++            return std::clamp(*parsed, int64_t{0}, int64_t{2});
++        }
+         case LAYER_RULE_EFFECT_ABOVE_LOCK: {
+             auto parsed = parseAboveLock(raw);
+             if (!parsed)
 diff --git a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
-index 6a1007a1a..f96e64bad 100644
+index 6a1007a1a..e041bcd96 100644
 --- a/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
 +++ b/src/desktop/rule/layerRule/LayerRuleApplicator.cpp
-@@ -31,7 +31,7 @@ CLayerRuleApplicator::CLayerRuleApplicator(PHLLS ls) : m_ls(ls) {
+@@ -31,7 +31,8 @@ CLayerRuleApplicator::CLayerRuleApplicator(PHLLS ls) : m_ls(ls) {
  
  void CLayerRuleApplicator::resetProps(std::underlying_type_t<eRuleProperty> props, Types::eOverridePriority prio) {
      std::apply([&](auto&... prop) { (resetRuleProp(prop, props, prio), ...); },
 -               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
-+               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_inInsets, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
++               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_aboveCursor, m_inInsets, m_order, m_aboveLock, m_ignoreAlpha,
++                                     m_animationStyle));
  
      if (prio == Types::PRIORITY_WINDOW_RULE)
          std::erase_if(m_otherProps.props, [props](const auto& el) { return !el.second || el.second->propMask & props; });
-@@ -100,6 +100,11 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
+@@ -100,6 +101,16 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
                  m_noScreenShare.second |= rule->getPropertiesMask();
                  break;
              }
++            case LAYER_RULE_EFFECT_ABOVE_CURSOR: {
++                m_aboveCursor.first.set(std::get<int64_t>(value), Types::PRIORITY_WINDOW_RULE);
++                m_aboveCursor.second |= rule->getPropertiesMask();
++                break;
++            }
 +            case LAYER_RULE_EFFECT_IN_INSETS: {
 +                m_inInsets.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
 +                m_inInsets.second |= rule->getPropertiesMask();
@@ -116,25 +136,27 @@ index 6a1007a1a..f96e64bad 100644
                  m_order.first.set(std::get<int64_t>(value), Types::PRIORITY_WINDOW_RULE);
                  m_order.second |= rule->getPropertiesMask();
 diff --git a/src/desktop/rule/layerRule/LayerRuleApplicator.hpp b/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
-index b208aac67..ef36e2601 100644
+index b208aac67..95e5cf923 100644
 --- a/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
 +++ b/src/desktop/rule/layerRule/LayerRuleApplicator.hpp
-@@ -53,6 +53,7 @@ namespace Desktop::Rule {
+@@ -53,6 +53,8 @@ namespace Desktop::Rule {
          DEFINE_PROP(bool, dimAround, false)
          DEFINE_PROP(bool, xray, false)
          DEFINE_PROP(bool, noScreenShare, false)
++        DEFINE_PROP(Config::INTEGER, aboveCursor, 0)
 +        DEFINE_PROP(bool, inInsets, false)
  
          DEFINE_PROP(Config::INTEGER, order, 0)
          DEFINE_PROP(Config::INTEGER, aboveLock, 0)
 diff --git a/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp b/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
-index 17394239d..c74a966a2 100644
+index 17394239d..b493ea1b2 100644
 --- a/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
 +++ b/src/desktop/rule/layerRule/LayerRuleEffectContainer.cpp
-@@ -21,12 +21,13 @@ static const std::vector<std::string> EFFECT_STRINGS = {
+@@ -21,12 +21,14 @@ static const std::vector<std::string> EFFECT_STRINGS = {
      "order",                  //
      "above_lock",             //
      "no_screen_share",        //
++    "above_cursor",           //
 +    "in_insets",              //
      "__internal_last_static", //
  };
@@ -142,18 +164,19 @@ index 17394239d..c74a966a2 100644
  // This is here so that if we change the rules, we get reminded to update
  // the strings.
 -static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 11);
-+static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 12);
++static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 13);
  
  CLayerRuleEffectContainer::CLayerRuleEffectContainer() : IEffectContainer<eLayerRuleEffect>(std::vector<std::string>{EFFECT_STRINGS}) {
      ;
 diff --git a/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp b/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
-index e3b3d26c4..01bdc3817 100644
+index e3b3d26c4..ad15baf36 100644
 --- a/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
 +++ b/src/desktop/rule/layerRule/LayerRuleEffectContainer.hpp
-@@ -19,6 +19,7 @@ namespace Desktop::Rule {
+@@ -19,6 +19,8 @@ namespace Desktop::Rule {
          LAYER_RULE_EFFECT_ORDER,
          LAYER_RULE_EFFECT_ABOVE_LOCK,
          LAYER_RULE_EFFECT_NO_SCREEN_SHARE,
++        LAYER_RULE_EFFECT_ABOVE_CURSOR,
 +        LAYER_RULE_EFFECT_IN_INSETS,
  
          LAYER_RULE_EFFECT_LAST_STATIC,
@@ -314,44 +337,89 @@ index c37e48c93..a35095ab5 100644
          virtual void                        moveTo(const Vector2D& pos) override;
          virtual bool                        enabled() const override;
 diff --git a/src/pointer/PointerManager.cpp b/src/pointer/PointerManager.cpp
-index 54eb8cb2f..e05941567 100644
+index 54eb8cb2f..5ee2ecc73 100644
 --- a/src/pointer/PointerManager.cpp
 +++ b/src/pointer/PointerManager.cpp
-@@ -392,6 +392,14 @@ void CPointerManager::resetCursorImage(bool apply) {
+@@ -23,6 +23,7 @@
+ #include "../helpers/Drm.hpp"
+ #include "../event/EventBus.hpp"
+ #include "../state/MonitorState.hpp"
++#include "../managers/SessionLockManager.hpp"
+ #include <climits>
+ #include <cstring>
+ #include <gbm.h>
+@@ -392,6 +393,51 @@ void CPointerManager::resetCursorImage(bool apply) {
      m_events.cursorChanged.emit();
  }
  
 +// with insets, a cursor plane reaching a margin would show over it (and over what is drawn there),
-+// so near the margins the cursor is painted into the desktop, which clips it like a screen edge
-+static bool cursorTouchesInsets(const CBox& box, const PHLMONITOR& m) {
++// so near the margins the cursor is painted into the desktop, which clips it like a screen edge.
++// Same near above_cursor layers: they are drawn over the painted cursor, never over the cursor plane.
++static bool cursorMustBePainted(const CBox& box, const PHLMONITOR& m) {
 +    const auto& INSETS = m->m_insets;
-+    return (INSETS.left() > 0 && box.x < 0) || (INSETS.top() > 0 && box.y < 0) || (INSETS.right() > 0 && box.x + box.w > m->m_size.x) ||
-+        (INSETS.bottom() > 0 && box.y + box.h > m->m_size.y);
++    if ((INSETS.left() > 0 && box.x < 0) || (INSETS.top() > 0 && box.y < 0) || (INSETS.right() > 0 && box.x + box.w > m->m_size.x) ||
++        (INSETS.bottom() > 0 && box.y + box.h > m->m_size.y))
++        return true;
++
++    if (g_pSessionLockManager->isSessionLocked())
++        return false;
++
++    for (auto const& lsl : m->m_layerSurfaceLayers) {
++        for (auto const& ls : lsl) {
++            if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->m_ruleApplicator->aboveCursor().valueOrDefault() != 0 &&
++                !box.intersection(ls->m_geometry.copy().translate(-m->m_position)).empty())
++                return true;
++        }
++    }
++
++    return false;
++}
++
++// how far from an above_cursor = 2 layer a blocked pointer stays
++static constexpr double BLOCKED_GAP = 0.01;
++
++// the layers the pointer can't enter (above_cursor = 2), in layout coordinates.
++// Only while they are shown: a layer hidden by a fullscreen window or faded out is no invisible wall.
++static std::vector<CBox> cursorBlockingBoxes() {
++    std::vector<CBox> boxes;
++    if (g_pSessionLockManager->isSessionLocked())
++        return boxes;
++
++    for (auto const& m : State::monitorState()->monitors()) {
++        for (auto const& lsl : m->m_layerSurfaceLayers) {
++            for (auto const& ls : lsl) {
++                if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->m_ruleApplicator->aboveCursor().valueOrDefault() == 2)
++                    boxes.emplace_back(ls->m_geometry);
++            }
++        }
++    }
++
++    return boxes;
 +}
 +
  void CPointerManager::updateCursorBackend() {
      const auto damageSoftwareLeftover = [](const SP<SMonitorPointerState>& state, const PHLMONITOR& m) {
          if (!state->swRendered)
-@@ -410,7 +418,8 @@ void CPointerManager::updateCursorBackend() {
+@@ -410,7 +456,8 @@ void CPointerManager::updateCursorBackend() {
              continue;
          }
  
 -        const auto CROSSES = hasCursor() && !state->box.intersection(CBox{{}, m->m_size}).empty();
 +        const auto CROSSES   = hasCursor() && !state->box.intersection(CBox{{}, m->m_size}).empty();
-+        state->touchesInsets = CROSSES && cursorTouchesInsets(state->box, m);
++        state->mustBePainted = CROSSES && cursorMustBePainted(state->box, m);
  
          // previous display manager might have left a cursor on the plane.
          // so clear the plane once, even if we never have set it ourselves.
-@@ -427,7 +436,7 @@ void CPointerManager::updateCursorBackend() {
+@@ -427,7 +474,7 @@ void CPointerManager::updateCursorBackend() {
              continue;
          }
  
 -        if (state->softwareLocks > 0 || m->shouldUseSoftwareCursors() || !attemptHardwareCursor(state)) {
-+        if (state->softwareLocks > 0 || m->shouldUseSoftwareCursors() || state->touchesInsets || !attemptHardwareCursor(state)) {
++        if (state->softwareLocks > 0 || m->shouldUseSoftwareCursors() || state->mustBePainted || !attemptHardwareCursor(state)) {
              LOG(Log::TRACE, "Output {} rejected hardware cursors, falling back to sw", m->m_name);
              state->hardwareFailed = true;
  
-@@ -439,6 +448,9 @@ void CPointerManager::updateCursorBackend() {
+@@ -439,6 +486,9 @@ void CPointerManager::updateCursorBackend() {
          }
  
          state->hardwareFailed = false;
@@ -361,29 +429,29 @@ index 54eb8cb2f..e05941567 100644
      }
  }
  
-@@ -455,6 +467,11 @@ void CPointerManager::onCursorMoved() {
+@@ -455,6 +505,11 @@ void CPointerManager::onCursorMoved() {
  
          const auto CROSSES = !state->box.intersection(CBox{{}, m->m_size}).empty();
  
-+        // reaching or leaving a margin switches between the painted cursor and the cursor plane
-+        const auto TOUCHESINSETS = CROSSES && cursorTouchesInsets(state->box, m);
-+        if (TOUCHESINSETS != state->touchesInsets)
++        // reaching or leaving a margin or an above_cursor layer switches between the painted cursor and the cursor plane
++        const auto MUSTBEPAINTED = CROSSES && cursorMustBePainted(state->box, m);
++        if (MUSTBEPAINTED != state->mustBePainted)
 +            recalc = true;
 +
          if (!CROSSES && state->cursorFrontBuffer) {
              LOG(Log::TRACE, "onCursorMoved for output {}: cursor left the viewport, removing it from the backend", m->m_name);
              setHWCursorBuffer(state, nullptr);
-@@ -469,7 +486,8 @@ void CPointerManager::onCursorMoved() {
+@@ -469,7 +524,8 @@ void CPointerManager::onCursorMoved() {
  
          CScopeGuard x([m] { m->onCursorMovedOnMonitor(); });
  
 -        if (state->hardwareFailed)
-+        // don't move the cursor plane over a margin, the recalc below paints the cursor instead
-+        if (state->hardwareFailed || TOUCHESINSETS)
++        // don't move the cursor plane over a margin or a layer, the recalc below paints the cursor instead
++        if (state->hardwareFailed || MUSTBEPAINTED)
              continue;
  
          const auto CURSORPOS = getCursorPosForMonitor(m);
-@@ -789,7 +807,9 @@ Vector2D CPointerManager::getCursorPosForMonitor(PHLMONITOR pMonitor) {
+@@ -789,7 +845,9 @@ Vector2D CPointerManager::getCursorPosForMonitor(PHLMONITOR pMonitor) {
                 .transform(Math::wlTransformToHyprutils(Math::invertTransform(pMonitor->m_transform)), pMonitor->m_transformedSize.x / pMonitor->m_scale,
                            pMonitor->m_transformedSize.y / pMonitor->m_scale)
                 .pos() *
@@ -394,7 +462,54 @@ index 54eb8cb2f..e05941567 100644
  }
  
  Vector2D CPointerManager::transformedHotspot(PHLMONITOR pMonitor) {
-@@ -929,6 +949,12 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
+@@ -908,6 +966,19 @@ void CPointerManager::warpTo(const Vector2D& logical) {
+ 
+     m_pointerPos = closestValid(logical);
+ 
++    // above_cursor = 2: a position inside the layer (absolute devices, warps) goes to the nearest of its edges that is on a monitor
++    for (auto const& box : cursorBlockingBoxes()) {
++        const auto POS = m_pointerPos;
++        if (POS.x < box.x || POS.x >= box.x + box.w || POS.y < box.y || POS.y >= box.y + box.h)
++            continue;
++
++        std::array<Vector2D, 4> edges = {Vector2D{box.x - BLOCKED_GAP, POS.y}, Vector2D{box.x + box.w, POS.y}, Vector2D{POS.x, box.y - BLOCKED_GAP},
++                                         Vector2D{POS.x, box.y + box.h}};
++        std::ranges::sort(edges, {}, [&POS](const Vector2D& p) { return p.distanceSq(POS); });
++        if (const auto IT = std::ranges::find_if(edges, [this](const Vector2D& p) { return closestValid(p) == p; }); IT != edges.end())
++            m_pointerPos = *IT;
++    }
++
+     if (!g_pInputManager->isLocked()) {
+         recheckEnteredOutputs();
+         onCursorMoved();
+@@ -920,6 +991,26 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
+     const auto oldPos = m_pointerPos;
+     auto       newPos = oldPos + Vector2D{std::isnan(deltaLogical.x) ? 0.0 : deltaLogical.x, std::isnan(deltaLogical.y) ? 0.0 : deltaLogical.y};
+ 
++    // above_cursor = 2: the move stops at the layer's edge, one axis at a time,
++    // so the pointer slides along the layer and never jumps over it
++    const auto BLOCKING = cursorBlockingBoxes();
++    for (auto const& box : BLOCKING) {
++        if (oldPos.y < box.y || oldPos.y >= box.y + box.h)
++            continue;
++        if (oldPos.x < box.x && newPos.x >= box.x)
++            newPos.x = box.x - BLOCKED_GAP;
++        else if (oldPos.x >= box.x + box.w && newPos.x < box.x + box.w)
++            newPos.x = box.x + box.w;
++    }
++    for (auto const& box : BLOCKING) {
++        if (newPos.x < box.x || newPos.x >= box.x + box.w)
++            continue;
++        if (oldPos.y < box.y && newPos.y >= box.y)
++            newPos.y = box.y - BLOCKED_GAP;
++        else if (oldPos.y >= box.y + box.h && newPos.y < box.y + box.h)
++            newPos.y = box.y + box.h;
++    }
++
+     if (!g_pInputManager->isLocked())
+         PROTO::inputCapture->motion(newPos, deltaLogical);
+ 
+@@ -929,6 +1020,12 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
      warpTo(newPos);
  }
  
@@ -407,7 +522,7 @@ index 54eb8cb2f..e05941567 100644
  void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IOutput> output) {
      if (!dev || State::monitorState()->monitors().empty())
          return;
-@@ -938,12 +964,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -938,12 +1035,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      if (!std::isnan(abs.y))
          abs.y = std::clamp(abs.y, 0.0, 1.0);
  
@@ -425,7 +540,7 @@ index 54eb8cb2f..e05941567 100644
          if (EXTENT.x > bottomRight.x)
              bottomRight.x = EXTENT.x;
          if (EXTENT.y > bottomRight.y)
-@@ -960,9 +987,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -960,9 +1058,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      auto                outputMappedArea = [&mappedArea](const std::string& output) {
          if (output == "current") {
              if (const auto PLASTMONITOR = Desktop::focusState()->monitor(); PLASTMONITOR)
@@ -437,7 +552,7 @@ index 54eb8cb2f..e05941567 100644
          return mappedArea;
      };
  
-@@ -1004,7 +1031,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1004,7 +1102,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
              if (MONITOR->m_output != SOURCEOUTPUT)
                  continue;
  
@@ -446,7 +561,7 @@ index 54eb8cb2f..e05941567 100644
              coordinateTransform  = MONITOR->m_transform;
              mappedToSourceOutput = true;
              break;
-@@ -1021,6 +1048,10 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1021,6 +1119,10 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
          m_pointerPos      = mappedToSourceOutput ? mappedArea.closestPoint(MAPPED) : MAPPED;
      }
  
@@ -458,7 +573,7 @@ index 54eb8cb2f..e05941567 100644
      recheckEnteredOutputs();
  
 diff --git a/src/pointer/PointerManager.hpp b/src/pointer/PointerManager.hpp
-index 72e24d708..1d78ee116 100644
+index 72e24d708..65c414dea 100644
 --- a/src/pointer/PointerManager.hpp
 +++ b/src/pointer/PointerManager.hpp
 @@ -210,7 +210,8 @@ namespace Pointer {
@@ -467,7 +582,7 @@ index 72e24d708..1d78ee116 100644
              bool                    swRendered          = false;
 -            CBox                    swRenderedBox; // logical, monitor local. valid only when swRendered
 +            CBox                    swRenderedBox;         // logical, monitor local. valid only when swRendered
-+            bool                    touchesInsets = false; // the cursor image reaches a margin: it is painted, not on the cursor plane
++            bool                    mustBePainted = false; // the cursor image reaches a margin or an above_cursor layer: it is painted, not on the cursor plane
  
              SP<Aquamarine::IBuffer> cursorFrontBuffer;
          };
@@ -555,10 +670,10 @@ index cb2801c52..c8605aa66 100644
              ctx.m_data.transformDamage = false;
          }
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index a748a5457..edfde1ac8 100644
+index a748a5457..0f71444c1 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
-@@ -1017,6 +1017,10 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
+@@ -1017,12 +1017,21 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
      if (!pLayer)
          return;
  
@@ -569,7 +684,51 @@ index a748a5457..edfde1ac8 100644
      if (!ctx.shouldRenderContent(pLayer->m_ruleApplicator->noScreenShare().valueOrDefault()))
          return;
  
-@@ -2490,6 +2494,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+     if (!pLayer->mapped() || (!workspaceScene && !pLayer->acceptsInput()) || !pLayer->alphaNonZero())
+         return;
+ 
++    // on the monitor, above_cursor layers (1 or 2) are drawn once, after the cursor. Their popups are not:
++    // they stay with the other popups, under the cursor, so the cursor can be seen in a menu
++    if (!popups && !workspaceScene && !lockscreen && (pLayer->m_ruleApplicator->aboveCursor().valueOrDefault() != 0) != m_renderingAboveCursor)
++        return;
++
+     // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
+     if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && g_pSessionLockManager->isSessionLocked()) ||
+         (lockscreen && !pLayer->m_ruleApplicator->aboveLock().valueOrDefault()))
+@@ -1183,6 +1192,22 @@ void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLoc
+         &renderdata);
+ }
+ 
++void IHyprRenderer::renderAboveCursorLayers(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time) {
++    if (g_pSessionLockManager->isSessionLocked())
++        return;
++
++    m_renderingAboveCursor = true;
++    for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
++        for (auto const& ls : lsl) {
++            if (!ls || ls->m_ruleApplicator->aboveCursor().valueOrDefault() == 0)
++                continue;
++
++            renderLayer(ctx, ls.lock(), pMonitor, time);
++        }
++    }
++    m_renderingAboveCursor = false;
++}
++
+ void IHyprRenderer::renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode) {
+     renderBackground(ctx, pMonitor);
+ 
+@@ -2462,6 +2487,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+         Pointer::mgr()->renderSoftwareCursorsFor(ctx, pMonitor->m_self.lock(), NOW, ctx.m_data.damage);
+     }
+ 
++    // above_cursor layers go over everything, cursor and drag icon included
++    renderAboveCursorLayers(ctx, pMonitor, NOW);
++
+     if (pMonitor->m_dpmsBlackOpacity->value() != 0.F) {
+         // render the DPMS black if we are animating
+         CRectPassElement::SRectData data;
+@@ -2490,6 +2518,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
  
      Event::bus()->m_events.render.stage.emit({RENDER_POST, pMonitor, std::nullopt});
  
@@ -582,7 +741,7 @@ index a748a5457..edfde1ac8 100644
      pMonitor->m_output->state->addDamage(frameDamage);
      bool submitted = true;
      if (commit)
-@@ -2879,6 +2889,20 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2879,6 +2913,20 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
          if (exclusiveZone != (PSTATE->exclusive > 0))
              continue;
  
@@ -603,3 +762,21 @@ index a748a5457..edfde1ac8 100644
          CBox bounds;
          if (PSTATE->exclusive == -1)
              bounds = full_area;
+diff --git a/src/render/Renderer.hpp b/src/render/Renderer.hpp
+index a5307fab6..030f612ff 100644
+--- a/src/render/Renderer.hpp
++++ b/src/render/Renderer.hpp
+@@ -340,10 +340,12 @@ namespace Render {
+         friend class CMonitorScene;
+ 
+       private:
+-        bool m_renderingMonitor = false;
++        bool m_renderingMonitor     = false;
++        bool m_renderingAboveCursor = false;
+ 
+         bool shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
+         void renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
++        void renderAboveCursorLayers(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time);
+         void renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode);
+         bool bindOffMain(CRenderContext& ctx);
+         void bindBackOnMain(CRenderContext& ctx);
