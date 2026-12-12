@@ -8,10 +8,13 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
-Patch against **Hyprland v0.57.2**: 20 files, +328 / −21 lines.
+Patch against **Hyprland v0.57.2**: 20 files, +353 / −25 lines.
 
-This is the third iteration. Older ones are kept on their own branches:
+This branch holds the latest version. Older ones are kept on their own branches:
 
+- [`third-iteration`](https://github.com/pxhq/hyprland-ai-poc-for-new-features/tree/third-iteration):
+  the same, without the colour of the margins, the free placement in a margin,
+  and the check of insets that are too large;
 - [`second-iteration`](https://github.com/pxhq/hyprland-ai-poc-for-new-features/tree/second-iteration):
   insets and `in_insets` only;
 - [`first-iteration`](https://github.com/pxhq/hyprland-ai-poc-for-new-features/tree/first-iteration),
@@ -23,10 +26,15 @@ This is the third iteration. Older ones are kept on their own branches:
 ### `insets`: black margins per output
 
 ```lua
-hl.monitor({ output = "DP-1", mode = "1920x1080", insets = { top = 20, right = 0, bottom = 30, left = 50 } })
+hl.monitor({ output = "DP-1", mode = "1920x1080", insets = { top = 20, right = 0, bottom = 30, left = 50 },
+             insets_color = "#374151" })
 ```
 
 - Each edge can be set on its own, 0 or more.
+- `insets_color` is the colour of the margins, black by default. It uses the
+  colour type of Hyprland (`#rrggbb`, `rgb(…)`, …). Alpha is ignored.
+- Insets that leave no room for the desktop are refused: Hyprland ignores
+  them and shows its error overlay, until the config is reloaded.
 - The output keeps its native mode. Hyprland draws the whole desktop in the
   smaller rectangle that is left, without scaling, then paints the margins
   black before the frame goes to the screen.
@@ -48,8 +56,12 @@ hl.monitor({ output = "DP-1", mode = "1920x1080", insets = { top = 20, right = 0
 hl.layer_rule({ match = { namespace = "^my-bar$" }, in_insets = true })
 ```
 
-- The layer fills the margin of the edge it is anchored to, and gets the size
-  of that margin. It reserves nothing: the desktop is already smaller.
+- The margin of an edge runs along the desktop only: the corners belong to no
+  edge, and stay empty.
+- The layer is placed in the margin of the edge it is anchored to, as any layer
+  is placed on an output: its anchors, size and margins apply inside that
+  margin. It never leaves it: a layer that asks for more is cut to the margin.
+- It reserves nothing: the desktop is already smaller.
 - It is drawn over the black of the margin, and cut at its edge.
 - The pointer never enters a margin, so the layer cannot be clicked. It is
   meant for look-only layers, like an indicator bar.
@@ -100,7 +112,8 @@ hl.layer_rule({ match = { namespace = "^my-widget$" }, above_cursor = 2 })
 Taken in the test VM, on output `Virtual-1`: mode 1280×800, insets top 20,
 bottom 30 and left 50, so the desktop is 1230×750. They were captured from the
 host, around the VM window, at about 88 % of the real size. The notes under
-each image were added afterwards.
+each image were added afterwards. They were taken on the second iteration:
+the bar still covered the top-left corner then.
 
 ![The red menu opens above, exactly where asked, and is cut at the top edge of the desktop; the bar stays whole](media/bar-in-margin-menu.png)
 
@@ -119,12 +132,16 @@ The test app (`tools/menu-test/`) opens two kinds of menus (xdg popups):
 - `CMonitor::m_pixelSize`, the size the desktop is drawn at, is reduced by the
   insets. The swapchain size still comes from the mode (`Monitor.cpp`).
 - In `CHyprOpenGLImpl::end()`, the final copy to the output buffer is moved by
-  the left and top insets, and the margins are cleared to black. Then the
-  `in_insets` layers are drawn in their margins, over the black (while the
-  session is locked, only those with `above_lock`). The frame
+  the left and top insets, and the margins are cleared to `insets_color`. Then
+  the `in_insets` layers are drawn where they were placed, cut at their margin
+  (while the session is locked, only those with `above_lock`). The frame
   damage sent to the output is moved the same way (`OpenGL.cpp`, `Renderer.cpp`).
-- `in_insets` layers are skipped by the normal pass, placed in their margin by
-  `arrangeLayerArray()`, and skipped by the hit tests.
+- `in_insets` layers are skipped by the normal pass and by the hit tests. In
+  `arrangeLayerArray()`, the normal placement code places them with their
+  margin as bounds, then cuts them to it, and they reserve nothing.
+- `insets_color` is a field of the monitor rule. A change of colour only is a
+  soft change of the rule. In `CMonitor::applyMonitorRule()`, insets that leave
+  a desktop of 0 px or less are ignored, with an error.
 - The cursor: `getCursorPosForMonitor()` adds the insets. In `CPointerManager`,
   a cursor that would reach a margin switches to the painted cursor, and back
   to the plane when it leaves.
@@ -160,6 +177,11 @@ The main key is ALT, because the host desktop keeps SUPER.
   popup. The green one opens above its button, and the compositor may move it.
   The red one opens on the side chosen with the arrows, and the compositor may
   not move it.
+- `tools/settings-test/`: a small Quickshell window to change, live, the insets
+  of `Virtual-1` (one box per edge, presets, and a preset that Hyprland must
+  refuse) and their colour, and to show test bars on the bottom, left and right
+  edges. It shows the command sent, the answer of Hyprland and the size of the
+  desktop. "Reset" reloads the config.
 - `tools/cursor-modes-test/`: three overlay layers in the middle of the first
   output, one per value of `above_cursor` (grey 0, orange 1, blue 2). Each
   counts the clicks it gets. Their rules are in the demo config.
@@ -173,7 +195,21 @@ repository owner watched the test; *script* means Claude ran and checked it
 with scripts in the VM (`hyprctl`, debugfs, fake input devices), and no human
 watched it.
 
-### This iteration
+### Latest changes (colour, free placement in a margin, insets too large)
+
+One output, 1280×800, insets top 20, bottom 30 and left 50. The tests of the
+third iteration below were not run again, except the ones in this table.
+
+| Test | Result | Checked by |
+|---|---|---|
+| Six `in_insets` test layers: full width on the top, asking for 60 px in the 30 px bottom margin, on the left edge, 200 px centred, 150 px on the right with a margin of 40 px, pushed out of its margin | Each where expected (`hyprctl layers`), the corners empty, the desktop still 1230×750 with nothing reserved | script, then human (screenshot, positions measured on it) |
+| An `in_insets` bar whose edge has no margin (top inset set to 0) | It is a normal layer: on the desktop, and the cursor goes over it | human |
+| `insets_color` as `rgb(…)`, as `#rrggbb`, and an invalid name | The first two are accepted, the third one gives a clear error. Changing only the colour does not change the desktop | script |
+| Colour of the margins, from the settings app (swatches and a typed code) | The whole frame takes the colour | human |
+| Insets that leave no desktop (top 400 + bottom 400) | Ignored: the desktop is 1280×800 and the error overlay is shown. It goes away with "Reset" | script, then human |
+| Session locked by the small test client, with the demo bar and the three test bars of the settings app (all `poc-bar`, so `above_lock = 1`) | They all stay in their margins during the lock | human |
+
+### Third iteration (`above_cursor`)
 
 One output, 1280×800, insets top 20, bottom 30 and left 50. Test layers from
 `tools/cursor-modes-test/`.
@@ -224,11 +260,8 @@ tested with `AQ_NO_ATOMIC=1`.
 - Each commit of an `in_insets` layer damages the whole output.
 - The margins are repainted and sent as damage on every frame. It is simple,
   but does a bit of extra work.
-- The margin colour is hard-coded to black.
 - A screen shader set by the user is not applied to the margins and to
   `in_insets` layers: they are drawn after it.
-- The top-left corner belongs to both the top and the left margin, so a top bar
-  and a left bar overlap there (same for the other corners).
 - A tiny margin with a scale above 1 can round to a layer size of 0.
 - A tablet mapped to one output, with a margin on the side of a neighbouring
   output, may move the cursor onto that output. Absolute devices need the whole
@@ -239,8 +272,7 @@ tested with `AQ_NO_ATOMIC=1`.
   margin when the cursor moves (read in the code, not checked).
 - `hyprctl monitors` shows the reduced size as the resolution and does not
   show the insets.
-- Insets are not checked against the mode: insets as large as the output give
-  a negative desktop size.
+- Insets that leave a desktop of only a few pixels are accepted.
 - `above_cursor = 2` blocks the box of the layer, not its input region, and not
   its popups.
 - A popup that overlaps an `above_cursor` layer (its own or another one) is

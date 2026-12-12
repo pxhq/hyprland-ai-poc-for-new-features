@@ -1,8 +1,16 @@
 diff --git a/src/config/lua/bindings/LuaBindingsConfigRules.cpp b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
-index 25b1c04f8..b1ebab5a9 100644
+index 25b1c04f8..8c23f03df 100644
 --- a/src/config/lua/bindings/LuaBindingsConfigRules.cpp
 +++ b/src/config/lua/bindings/LuaBindingsConfigRules.cpp
-@@ -95,6 +95,11 @@ namespace {
+@@ -6,6 +6,7 @@
+ #include "../objects/LuaWorkspaceRule.hpp"
+ 
+ #include "../types/LuaConfigBool.hpp"
++#include "../types/LuaConfigColor.hpp"
+ #include "../types/LuaConfigCssGap.hpp"
+ #include "../types/LuaConfigFloat.hpp"
+ #include "../types/LuaConfigGradient.hpp"
+@@ -95,6 +96,13 @@ namespace {
               const auto& gap = *sc<const Config::CCssGapData*>(v->data());
               return p.setReserved(Desktop::CReservedArea(gap.m_top, gap.m_right, gap.m_bottom, gap.m_left));
           }},
@@ -11,10 +19,12 @@ index 25b1c04f8..b1ebab5a9 100644
 +             const auto& gap = *sc<const Config::CCssGapData*>(v->data());
 +             return p.setInsets(Desktop::CReservedArea(gap.m_top, gap.m_right, gap.m_bottom, gap.m_left));
 +         }},
++        {"insets_color", []() -> ILuaConfigValue* { return new CLuaConfigColor(0xFF000000); },
++         [](ILuaConfigValue* v, CMonitorRuleParser& p) { return p.setInsetsColor(sc<uint32_t>(*sc<const Config::INTEGER*>(v->data()))); }},
          {"disabled", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); },
           [](ILuaConfigValue* v, CMonitorRuleParser& p) {
               p.rule().m_disabled = *sc<const Config::BOOL*>(v->data());
-@@ -190,6 +195,8 @@ namespace {
+@@ -190,6 +198,8 @@ namespace {
          {"order", []() -> ILuaConfigValue* { return new CLuaConfigInt(0); }, LE::LAYER_RULE_EFFECT_ORDER},
          {"above_lock", []() -> ILuaConfigValue* { return new CLuaConfigInt(0, 0, 2); }, LE::LAYER_RULE_EFFECT_ABOVE_LOCK},
          {"no_screen_share", []() -> ILuaConfigValue* { return new CLuaConfigBool(false); }, LE::LAYER_RULE_EFFECT_NO_SCREEN_SHARE},
@@ -24,7 +34,7 @@ index 25b1c04f8..b1ebab5a9 100644
  
      static_assert(sizeof(LAYER_RULE_EFFECT_DESCS) / sizeof(SLayerRuleEffectDesc) == LE::LAYER_RULE_EFFECT_LAST_STATIC - 1);
 diff --git a/src/config/shared/monitor/MonitorRule.cpp b/src/config/shared/monitor/MonitorRule.cpp
-index cbc7da616..b9d6c9b52 100644
+index cbc7da616..f484eb812 100644
 --- a/src/config/shared/monitor/MonitorRule.cpp
 +++ b/src/config/shared/monitor/MonitorRule.cpp
 @@ -12,8 +12,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
@@ -38,23 +48,35 @@ index cbc7da616..b9d6c9b52 100644
          return COMPARISON_NO_MATCH;
  
      // Soft props
+@@ -26,8 +27,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
+     const auto SAME_AUTO_DIR  = m_autoDir == other.m_autoDir;
+     const auto SAME_RESERVED  = m_reservedArea == other.m_reservedArea;
+     const auto SAME_MIRROR    = m_mirrorOf == other.m_mirrorOf;
++    const auto SAME_INSETS_COLOR = m_insetsColor == other.m_insetsColor;
+ 
+-    if (!SAME_CM || !SAME_POS || !SAME_TRANSFORM || !SAME_AUTO_DIR || !SAME_RESERVED || !SAME_MIRROR)
++    if (!SAME_CM || !SAME_POS || !SAME_TRANSFORM || !SAME_AUTO_DIR || !SAME_RESERVED || !SAME_MIRROR || !SAME_INSETS_COLOR)
+         return COMPARISON_SOFT_MISMATCH;
+ 
+     return COMPARISON_FULL_MATCH;
 diff --git a/src/config/shared/monitor/MonitorRule.hpp b/src/config/shared/monitor/MonitorRule.hpp
-index b5ebb4823..1df39e601 100644
+index b5ebb4823..45331088e 100644
 --- a/src/config/shared/monitor/MonitorRule.hpp
 +++ b/src/config/shared/monitor/MonitorRule.hpp
-@@ -53,6 +53,7 @@ namespace Config {
+@@ -53,6 +53,8 @@ namespace Config {
          float                        m_sdrSaturation = 1.F; // SDR -> HDR
          float                        m_sdrBrightness = 1.F; // SDR -> HDR
          Desktop::CReservedArea       m_reservedArea;
 +        Desktop::CReservedArea       m_insets;
++        uint32_t                     m_insetsColor = 0xFF000000; // ARGB, the colour of the margins. Alpha is ignored
          std::string                  m_iccFile;
  
          int                          m_supportsWideColor = 0;    // 0 - auto, 1 - force enable, -1 - force disable
 diff --git a/src/config/shared/monitor/Parser.cpp b/src/config/shared/monitor/Parser.cpp
-index 87b27800a..92cc7e50d 100644
+index 87b27800a..bcf69fb92 100644
 --- a/src/config/shared/monitor/Parser.cpp
 +++ b/src/config/shared/monitor/Parser.cpp
-@@ -294,4 +294,9 @@ void CMonitorRuleParser::setMirror(const std::string& value) {
+@@ -294,4 +294,14 @@ void CMonitorRuleParser::setMirror(const std::string& value) {
  bool CMonitorRuleParser::setReserved(const Desktop::CReservedArea& value) {
      m_rule.m_reservedArea = value;
      return true;
@@ -63,17 +85,23 @@ index 87b27800a..92cc7e50d 100644
 +bool CMonitorRuleParser::setInsets(const Desktop::CReservedArea& value) {
 +    m_rule.m_insets = value;
 +    return true;
++}
++
++bool CMonitorRuleParser::setInsetsColor(uint32_t value) {
++    m_rule.m_insetsColor = value;
++    return true;
  }
 \ No newline at end of file
 diff --git a/src/config/shared/monitor/Parser.hpp b/src/config/shared/monitor/Parser.hpp
-index 1b3fce142..bd4c5a272 100644
+index 1b3fce142..151784e35 100644
 --- a/src/config/shared/monitor/Parser.hpp
 +++ b/src/config/shared/monitor/Parser.hpp
-@@ -24,6 +24,7 @@ namespace Config {
+@@ -24,6 +24,8 @@ namespace Config {
          void                       setDisabled();
          void                       setMirror(const std::string& value);
          bool                       setReserved(const Desktop::CReservedArea& value);
 +        bool                       setInsets(const Desktop::CReservedArea& value);
++        bool                       setInsetsColor(uint32_t value);
  
        private:
          CMonitorRule m_rule;
@@ -205,7 +233,7 @@ index 8c60528d3..4ed91cc11 100644
  
          auto [surf, local] = ls->m_layerSurface->m_surface->at(pos - ls->m_geometry.pos(), true);
 diff --git a/src/desktop/view/LayerSurface.cpp b/src/desktop/view/LayerSurface.cpp
-index 17b756ced..90a1752ed 100644
+index 17b756ced..d662c7fcd 100644
 --- a/src/desktop/view/LayerSurface.cpp
 +++ b/src/desktop/view/LayerSurface.cpp
 @@ -177,6 +177,32 @@ bool CLayerSurface::isHiddenByFullscreen(const PHLMONITOR& monitor) const {
@@ -217,19 +245,19 @@ index 17b756ced..90a1752ed 100644
 +    if (!PMONITOR || !m_layerSurface)
 +        return {};
 +
-+    // the whole margin of the edge the layer is anchored to
-+    const auto& INSETS = PMONITOR->m_insets;
-+    const auto  ANCHOR = m_layerSurface->m_current.anchor;
-+    const auto  OUTPUT = PMONITOR->m_pixelSize + Vector2D{INSETS.left() + INSETS.right(), INSETS.top() + INSETS.bottom()};
++    // the margin of the edge the layer is anchored to, along the desktop: the corners belong to no edge
++    const auto& INSETS  = PMONITOR->m_insets;
++    const auto  ANCHOR  = m_layerSurface->m_current.anchor;
++    const auto  DESKTOP = PMONITOR->m_pixelSize;
 +
 +    if ((ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) && !(ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-+        return {0, 0, OUTPUT.x, INSETS.top()};
++        return {INSETS.left(), 0, DESKTOP.x, INSETS.top()};
 +    if ((ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) && !(ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))
-+        return {0, OUTPUT.y - INSETS.bottom(), OUTPUT.x, INSETS.bottom()};
++        return {INSETS.left(), INSETS.top() + DESKTOP.y, DESKTOP.x, INSETS.bottom()};
 +    if ((ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) && !(ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-+        return {0, 0, INSETS.left(), OUTPUT.y};
++        return {0, INSETS.top(), INSETS.left(), DESKTOP.y};
 +    if ((ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) && !(ANCHOR & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT))
-+        return {OUTPUT.x - INSETS.right(), 0, INSETS.right(), OUTPUT.y};
++        return {INSETS.left() + DESKTOP.x, INSETS.top(), INSETS.right(), DESKTOP.y};
 +
 +    return {};
 +}
@@ -266,10 +294,10 @@ index 8b4da16e8..b446954c0 100644
          LayerFlags                                                m_flags = LAYER_FLAG_NONE;
  
 diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
-index 7775fcac3..c1373e1ed 100644
+index 7775fcac3..59cf8cf5c 100644
 --- a/src/output/Monitor.cpp
 +++ b/src/output/Monitor.cpp
-@@ -921,6 +921,15 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+@@ -921,6 +921,23 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
  
      m_pixelSize = m_size;
  
@@ -282,10 +310,18 @@ index 7775fcac3..c1373e1ed 100644
 +    // the mode stays native, the desktop gets what is left inside the insets
 +    m_pixelSize -= Vector2D{m_insets.left() + m_insets.right(), m_insets.top() + m_insets.bottom()};
 +
++    // insets as large as the output would leave no desktop: they are refused
++    if (m_pixelSize.x <= 0 || m_pixelSize.y <= 0) {
++        LOG(Log::ERR, "Monitor {}: insets leave no room for the desktop, ignoring them", m_name);
++        ErrorOverlay::overlay()->queueError(std::format("Insets of monitor {} leave no room for the desktop, so they are ignored", m_name));
++        m_insets    = {};
++        m_pixelSize = m_size;
++    }
++
      m_output->state->setMaxBpc(RULE->m_enable10bit ? 10 : 8);
  
      static constexpr auto formats10bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010});
-@@ -1665,6 +1674,19 @@ CBox CMonitor::logicalBox() const {
+@@ -1665,6 +1682,19 @@ CBox CMonitor::logicalBox() const {
      return {m_position, m_size};
  }
  
@@ -305,7 +341,7 @@ index 7775fcac3..c1373e1ed 100644
  CBox CMonitor::logicalBoxMinusReserved() const {
      return m_reservedArea.apply(logicalBox());
  }
-@@ -1968,7 +1990,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
+@@ -1968,7 +1998,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
          return reasons;
      }
  
@@ -587,7 +623,7 @@ index 72e24d708..65c414dea 100644
              SP<Aquamarine::IBuffer> cursorFrontBuffer;
          };
 diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
-index cb2801c52..c8605aa66 100644
+index cb2801c52..89d240774 100644
 --- a/src/render/OpenGL.cpp
 +++ b/src/render/OpenGL.cpp
 @@ -27,6 +27,7 @@
@@ -598,7 +634,7 @@ index cb2801c52..c8605aa66 100644
  #include "../managers/eventLoop/EventLoopManager.hpp"
  #include "../pointer/cursor/CursorManager.hpp"
  #include "../helpers/fs/FsUtils.hpp"
-@@ -899,7 +900,22 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+@@ -899,7 +900,23 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
              }
  
              g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
@@ -606,10 +642,11 @@ index cb2801c52..c8605aa66 100644
 +
 +            const auto INSETBOX = PMONITOR->insetBox();
 +            if (PMONITOR->hasInsets()) {
-+                // paint the margins black, and move the damage to where the desktop is drawn
++                // paint the margins with their colour (black by default), and move the damage to where the desktop is drawn
++                const CHyprColor COLOR{sc<uint64_t>(PMONITOR->m_activeMonitorRule.m_insetsColor)}; // alpha is ignored
 +                setViewport(0, 0, ctx.m_data.outFB->m_size.x, ctx.m_data.outFB->m_size.y);
 +                setCapStatus(GL_SCISSOR_TEST, true);
-+                GLCALL(glClearColor(0.F, 0.F, 0.F, 1.F));
++                GLCALL(glClearColor(COLOR.r, COLOR.g, COLOR.b, 1.F));
 +                PMONITOR->insetsRegion().forEachRect([this, &ctx](const auto& RECT) {
 +                    scissor(ctx, &RECT, false);
 +                    GLCALL(glClear(GL_COLOR_BUFFER_BIT));
@@ -622,7 +659,7 @@ index cb2801c52..c8605aa66 100644
              g_pHyprRenderer->setProjectionType(ctx, RPT_OUTPUT);
              ctx.m_data.transformDamage = true;
  
-@@ -913,6 +929,46 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+@@ -913,6 +930,48 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
  
              blend(true);
  
@@ -650,10 +687,12 @@ index cb2801c52..c8605aa66 100644
 +                        if (!SURFACE || !SURFACE->m_current.texture)
 +                            continue;
 +
-+                        const auto    MARGIN = ls->insetsBox();
-+                        const CRegion CLIP{MARGIN};
++                        // where the layer was placed in its margin, in output pixels, cut at the edge of the margin
++                        const auto    ORIGIN = PMONITOR->m_position - Vector2D{PMONITOR->m_insets.left(), PMONITOR->m_insets.top()} / PMONITOR->m_scale;
++                        const auto    POS    = ((ls->m_geometry.pos() - ORIGIN) * PMONITOR->m_scale).round();
++                        const CRegion CLIP{ls->insetsBox()};
 +                        ctx.m_data.surface = SURFACE;
-+                        renderTexture(ctx, SURFACE->m_current.texture, CBox{MARGIN.pos(), SURFACE->m_current.size * PMONITOR->m_scale},
++                        renderTexture(ctx, SURFACE->m_current.texture, CBox{POS, SURFACE->m_current.size * PMONITOR->m_scale},
 +                                      {.damage = &CLIP, .surface = SURFACE, .allowDim = false});
 +
 +                        // it is not drawn by the scene, so tell it here that it can draw its next frame
@@ -670,7 +709,7 @@ index cb2801c52..c8605aa66 100644
              ctx.m_data.transformDamage = false;
          }
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index a748a5457..0f71444c1 100644
+index a748a5457..3ff708850 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
 @@ -1017,12 +1017,21 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
@@ -741,27 +780,46 @@ index a748a5457..0f71444c1 100644
      pMonitor->m_output->state->addDamage(frameDamage);
      bool submitted = true;
      if (commit)
-@@ -2879,6 +2913,20 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2879,8 +2913,16 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
          if (exclusiveZone != (PSTATE->exclusive > 0))
              continue;
  
-+        // in_insets: the layer fills the margin of its edge, outside of the desktop, and reserves nothing
-+        if (ls->inInsets()) {
+-        CBox bounds;
+-        if (PSTATE->exclusive == -1)
++        // in_insets: the layer is placed in the margin of its edge, outside of the desktop, like other
++        // layers are on the output, and reserves nothing
++        const bool INSETS = ls->inInsets();
++
++        CBox       bounds;
++        if (INSETS) {
 +            const auto MARGIN = ls->insetsBox(); // output pixels
 +            const auto ORIGIN = pMonitor->m_position - Vector2D{pMonitor->m_insets.left(), pMonitor->m_insets.top()} / pMonitor->m_scale;
-+            const CBox BOX    = CBox{ORIGIN + MARGIN.pos() / pMonitor->m_scale, MARGIN.size() / pMonitor->m_scale}.round();
-+
-+            if (BOX.size() != Vector2D{ls->m_geometry.width, ls->m_geometry.height})
-+                ls->m_layerSurface->configure(BOX.size());
-+
-+            ls->m_geometry = BOX;
-+            ls->setBox(BOX);
-+            continue;
-+        }
-+
-         CBox bounds;
-         if (PSTATE->exclusive == -1)
++            bounds            = CBox{ORIGIN + MARGIN.pos() / pMonitor->m_scale, MARGIN.size() / pMonitor->m_scale};
++        } else if (PSTATE->exclusive == -1)
              bounds = full_area;
+         else
+             bounds = *usableArea;
+@@ -2935,6 +2977,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+         else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
+             box.y -= PSTATE->margin.bottom;
+ 
++        if (INSETS) // never out of its margin
++            box = box.intersection(bounds);
++
+         if (box.width <= 0 || box.height <= 0) {
+             LOG(Log::ERR, "LayerSurface {:x} has a negative/zero w/h???", rc<uintptr_t>(ls.get()));
+             continue;
+@@ -2944,7 +2989,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+ 
+         ls->m_geometry = box;
+ 
+-        applyExclusive(*usableArea, PSTATE->anchor, PSTATE->exclusive, PSTATE->exclusiveEdge, PSTATE->margin.top, PSTATE->margin.right, PSTATE->margin.bottom, PSTATE->margin.left);
++        if (!INSETS)
++            applyExclusive(*usableArea, PSTATE->anchor, PSTATE->exclusive, PSTATE->exclusiveEdge, PSTATE->margin.top, PSTATE->margin.right, PSTATE->margin.bottom,
++                           PSTATE->margin.left);
+ 
+         if (Vector2D{box.width, box.height} != OLDSIZE)
+             ls->m_layerSurface->configure(box.size());
 diff --git a/src/render/Renderer.hpp b/src/render/Renderer.hpp
 index a5307fab6..030f612ff 100644
 --- a/src/render/Renderer.hpp
