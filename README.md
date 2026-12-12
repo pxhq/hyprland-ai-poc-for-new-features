@@ -107,17 +107,63 @@ hl.layer_rule({ match = { namespace = "^my-widget$" }, above_cursor = 2 })
 - To stay over fullscreen windows too, the layer should be on the `overlay`
   layer: `top` layers are hidden by fullscreen windows, as before.
 
-## Screenshots
+## Videos and screenshots
 
-Taken in the test VM, on output `Virtual-1`: mode 1280×800, insets top 20,
-bottom 30 and left 50, so the desktop is 1230×750. They were captured from the
-host, around the VM window, at about 88 % of the real size. The notes under
-each image were added afterwards. They were taken on the second iteration:
-the bar still covered the top-left corner then.
+Recorded in the test VM, on output `Virtual-1`: mode 1280×800, insets top 20,
+bottom 30 and left 50, so the desktop is 1230×750. They show the whole window
+of the VM on the host. The videos have no sound; the tests are those of
+`tools/settings-test/`.
 
-![The red menu opens above, exactly where asked, and is cut at the top edge of the desktop; the bar stays whole](media/bar-in-margin-menu.png)
+1. **The margins.** The cursor stops at the edges of the desktop and never
+   enters a margin. There is no margin on the right, so the cursor goes to the
+   edge of the screen there.
 
-The test app (`tools/menu-test/`) opens two kinds of menus (xdg popups):
+   https://github.com/user-attachments/assets/5f97ea59-662d-4cba-a4c2-db249d9e51d2
+
+2. **Fullscreen.** A fullscreen window fills the desktop only; the margins and
+   the bar stay.
+
+   https://github.com/user-attachments/assets/100a40eb-bb86-47c7-b94f-64399d1717a4
+
+3. **Insets, live.** Insets and their colour changed with `hyprctl eval`.
+   Insets that leave no room for the desktop are refused (red banner). "Reset"
+   reloads the config.
+
+   https://github.com/user-attachments/assets/e8d5a8e3-3a1b-4e48-a7ef-50b21befb88d
+
+4. **Bars in a margin, placed freely.** A bar asks for 60 px and fills the
+   30 px margin. Bars stop at the sides of the desktop. A bar on an edge
+   without a margin is a normal layer. Two small bars are placed freely in the
+   top margin.
+
+   https://github.com/user-attachments/assets/ac18e7e2-dbbb-4ca3-b7c1-eef9a2f9cc56
+
+5. **Menus next to the bar.** The red menu may not be moved, so it is cut at
+   the edge of the desktop. The green one is moved by Hyprland so that it fits.
+
+   https://github.com/user-attachments/assets/5e044cc3-c2ed-496e-b2d6-6475a3b749cb
+
+6. **`above_cursor` 0, 1 and 2.** Grey: the cursor is over the layer. Orange:
+   the cursor goes under it, and clicks are still counted. Blue: the cursor
+   cannot enter it, even with fast moves. Then the menu of a layer with the
+   value 1: the cursor is seen over the menu.
+
+   https://github.com/user-attachments/assets/2fd471a8-ae65-4564-be56-300480471e59
+
+7. **Drag and drop.** The drag icon goes under the orange and blue layers, and
+   is cut at the margin.
+
+   https://github.com/user-attachments/assets/c5b6fac6-b438-46f1-bfb6-82b1b2c0a847
+
+8. **Lock screen, then quit.** The bars in the margins stay over the lock
+   screen (`above_lock = 1`); the test layers are hidden. Then "Quit" closes
+   every test.
+
+   https://github.com/user-attachments/assets/7d996756-6ce9-4720-ae1c-7a6c6d14d020
+
+![The red menu opens above, exactly where asked, and is cut at the top edge of the desktop; the bar stays whole and stops at the side of the desktop](media/discussion/red-menu-cut-under-bar.png)
+
+The menu test window (`tools/settings-test/MenuTest.qml`) opens two kinds of menus (xdg popups):
 
 - **green, the normal case**: the app lets the compositor move its menu (flip,
   slide) when it does not fit;
@@ -125,7 +171,7 @@ The test app (`tools/menu-test/`) opens two kinds of menus (xdg popups):
   even the default ("The default adjustment is none", `set_constraint_adjustment`).
   Real toolkits allow moves: GTK popovers, for example, ask for flip and slide.
 
-![YouTube in fullscreen: the video fills the desktop and the bar stays](media/bar-in-margin-fullscreen.png)
+![A terminal in fullscreen: it fills the desktop, and the margins and the bar stay](media/discussion/fullscreen-bar-in-margin.png)
 
 ## How the patch works (short)
 
@@ -173,19 +219,24 @@ The main key is ALT, because the host desktop keeps SUPER.
 - `config-v1-overlays/`: an earlier attempt with an unpatched Hyprland and
   config only (black Quickshell bands). It shows the limits: windows are still
   drawn under the bands, and the cursor goes into them.
-- `tools/menu-test/`: a small Quickshell window with two buttons that open a
-  popup. The green one opens above its button, and the compositor may move it.
-  The red one opens on the side chosen with the arrows, and the compositor may
-  not move it.
-- `tools/settings-test/`: a small Quickshell window to change, live, the insets
-  of `Virtual-1` (one box per edge, presets, and a preset that Hyprland must
-  refuse) and their colour, and to show test bars on the bottom, left and right
-  edges. It shows the command sent, the answer of Hyprland and the size of the
-  desktop. "Reset" reloads the config.
-- `tools/cursor-modes-test/`: three overlay layers in the middle of the first
-  output, one per value of `above_cursor` (grey 0, orange 1, blue 2). Each
-  counts the clicks it gets. Their rules are in the demo config.
-  `layer-menu.qml` adds an orange layer (value 1) that keeps a green menu open.
+- `tools/settings-test/`: all the tests in one Quickshell window
+  (`quickshell -p tools/settings-test/shell.qml`). Each test is shown or hidden
+  with its box; closing the window closes them all. The demo config makes it
+  float at the top of the desktop.
+  - The insets of `Virtual-1`, live: one box per edge, presets, and a preset
+    that Hyprland must refuse. Their colour. It shows the command sent, the
+    answer of Hyprland and the size of the desktop. "Reset" reloads the config.
+  - Test bars (`poc-bar`) on the bottom, left and right edges, and two small
+    ones placed freely in the top margin.
+  - `CursorLayers.qml`: three overlay layers in the middle of the first output,
+    one per value of `above_cursor` (grey 0, orange 1, blue 2). Each counts the
+    clicks it gets. Their rules are in the demo config.
+  - `LayerMenu.qml`: an orange layer (value 1) that keeps a green menu open.
+  - `MenuTest.qml`: a window with two buttons that open a popup. The green one
+    opens above its button, and the compositor may move it. The red one opens
+    on the side chosen with the arrows, and the compositor may not move it.
+  - "Lock 20 s": a small test lock screen (Quickshell `WlSessionLock`), which
+    unlocks by itself after 20 s.
 
 ## What was tested
 
@@ -212,7 +263,7 @@ third iteration below were not run again, except the ones in this table.
 ### Third iteration (`above_cursor`)
 
 One output, 1280×800, insets top 20, bottom 30 and left 50. Test layers from
-`tools/cursor-modes-test/`.
+`tools/settings-test/CursorLayers.qml`.
 
 | Test | Result | Checked by |
 |---|---|---|
@@ -221,7 +272,7 @@ One output, 1280×800, insets top 20, bottom 30 and left 50. Test layers from
 | A `top` layer with `above_cursor = 2`, hidden by a fullscreen window | No invisible wall while hidden; the overlay layer 2 still blocks; it blocks again when the fullscreen ends | script |
 | Drag icon (GTK 4 test app) | Passes under layers 1 and 2; with 2, only the icon goes under, the pointer stays out | human |
 | Window menus opened under the layers | Drawn under the three layers. The closing fade of a menu goes over layer 0, as in unpatched Hyprland, and under layers 1 and 2 | human |
-| Menu opened by a layer with the value 1 (`layer-menu.qml`) | The cursor is seen over the menu, and is still hidden under the layer | script |
+| Menu opened by a layer with the value 1 (`LayerMenu.qml`) | The cursor is seen over the menu, and is still hidden under the layer | script |
 | Fullscreen (Firefox, F11) | The three overlay layers stay in front | human |
 | Cursor plane (\*), 13 checks | On the plane far from the layers and over layer 0; painted over and next to layers 1 and 2, and when its image enters the bottom margin | script |
 | Session locked by a small test client (Quickshell `WlSessionLock`, not hyprlock) | The three layers are hidden. The `in_insets` bar of the demo config (with `above_lock = 1`) stays in its margin during the lock | human |

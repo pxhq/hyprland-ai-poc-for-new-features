@@ -4,7 +4,7 @@ import Quickshell.Wayland
 
 // A layer with above_cursor = 1 (namespace poc-cursor-1, see the demo config) and a menu
 // (an xdg popup) that it keeps open. The cursor should be seen over the menu.
-ShellRoot {
+Scope {
     PanelWindow {
         id: panel
         anchors { top: true; left: true }

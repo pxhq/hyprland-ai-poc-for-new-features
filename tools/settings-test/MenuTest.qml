@@ -1,4 +1,4 @@
-// Test app for popup placement next to a top layer (the bar).
+// Test window for popup placement next to a top layer (the bar), shown by shell.qml.
 // Each button opens a "menu" (an xdg_popup) next to itself.
 //  - Green: opens above its button; the compositor MAY move it
 //    (adjustment: All), the normal case.

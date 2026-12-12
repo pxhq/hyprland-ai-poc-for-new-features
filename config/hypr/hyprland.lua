@@ -393,11 +393,15 @@ hl.monitor({ output = "Virtual-2", mode = "640x480", position = "1230x20", scale
 -- above_lock = 1: it stays drawn in its margin while the session is locked.
 hl.layer_rule({ name = "poc-bar-in-insets", match = { namespace = "^poc-bar$" }, in_insets = true, above_lock = 1 })
 
--- Patched Hyprland only (third iteration): the test layers of tools/cursor-modes-test.
+-- Patched Hyprland only (third iteration): the test layers of tools/settings-test/CursorLayers.qml.
 -- above_cursor = 1: drawn over the cursor and the drag icon. 2: the same, and the pointer
 -- cannot enter the layer. poc-cursor-0 has no rule: the cursor is over it, as for any layer.
 hl.layer_rule({ name = "poc-cursor-1", match = { namespace = "^poc-cursor-1$" }, above_cursor = 1 })
 hl.layer_rule({ name = "poc-cursor-2", match = { namespace = "^poc-cursor-2$" }, above_cursor = 2 })
+
+-- The window of tools/settings-test (all the tests) floats at the top of the desktop,
+-- above its test layers.
+hl.window_rule({ name = "poc-tests", match = { title = "^poc-tests$" }, float = true, move = "0 0", size = "1200 240" })
 
 -- Plain light background, so black margins and the bar are easy to see.
 hl.config({

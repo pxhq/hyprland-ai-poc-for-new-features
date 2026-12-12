@@ -1,4 +1,4 @@
-// Test app for the above_cursor layer rule (third iteration).
+// Test layers for the above_cursor layer rule, shown by shell.qml.
 // Three overlay layers in the middle of the first screen, one per value of the rule:
 //  - grey   (poc-cursor-0, no rule): the cursor is over it, as for any layer;
 //  - orange (poc-cursor-1, above_cursor = 1): the cursor passes under it, clicks still reach it;
@@ -8,7 +8,7 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 
-ShellRoot {
+Scope {
     component ModeLayer: PanelWindow {
         id: layer
         property int mode
