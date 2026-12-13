@@ -8,7 +8,7 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
-Patch against **Hyprland v0.57.2**: 22 files, +361 / −28 lines.
+Patch against **Hyprland v0.57.2**: 22 files, +375 / −33 lines.
 
 This branch holds the latest version. Older ones are kept on their own branches:
 
@@ -26,8 +26,8 @@ This branch holds the latest version. Older ones are kept on their own branches:
 
 ## What changed in the fourth iteration
 
-The features are the same. The patch was made simpler and lighter, and one
-bug was fixed:
+The features are the same. The patch was made simpler and lighter, and some
+bugs were fixed:
 
 - A commit of an `in_insets` layer no longer damages the whole output. It only
   schedules a frame: the margins and their layers are repainted at every frame
@@ -43,8 +43,27 @@ bug was fixed:
   `warpAbsolute()` now pushes it out too, with the same code as `warpTo()`
   (`CPointerManager::outsideBlockingLayers()`).
 
+Then the patch was reviewed by Claude and by two other AI models, Mistral
+Large 4 and GLM 5.3 (through Mistral's Vibe CLI). The findings that reading
+the code confirmed are fixed:
+
+- **Fixed, from reading the code only, not tested:** the damage sent to the
+  output was moved by the insets twice, so a strip of the desktop as wide as
+  the left inset and as tall as the top inset was never reported as damaged.
+  On a screen that relies on this damage, it could keep an old image. The
+  published version had this bug too. The test VM does not show it, so the
+  fix could not be checked there.
+- **Fixed:** a transform given later to an output with insets (a soft change
+  of the rule) skipped the check that refuses insets with a transform. Now a
+  change of transform on an output with insets applies the whole rule again.
+- **Fixed:** with two `above_cursor = 2` layers that overlap, a warp could
+  leave the pointer inside one of them.
+- **Fixed:** `above_cursor` layers closed at once, without the fade out of
+  other layers.
+
 Measured **in a VM, CPU only**: CPU time of Hyprland, in ms per second, median
-of 3 runs of 15 s, with the demo insets (scripts not in this repository):
+of 3 runs of 15 s, with the demo insets (scripts not in this repository). The
+build measured is the one before the review fixes:
 
 | Case | `main` | This version |
 |---|---|---|
@@ -308,6 +327,11 @@ below were not run again, except the ones in this table.
 | Warps to the same 4 points | At the nearest edge of the layer | script |
 | The fake absolute mouse aimed into each of the 4 margins | At the nearest edge of the desktop | script |
 | What clients see (`wayland-info`), a screenshot (`grim`), the place of the demo bar (`hyprctl layers`) | As before: 1230×750 and 308×188 mm, a screenshot of 1230×750, the bar at 0,−20 and 1230×20 | script |
+| The mouse over the three `above_cursor` test layers, and a drag icon moved towards a margin | As before | human |
+| After the review fixes: the test layers unchecked in the settings app | The orange and blue layers (`above_cursor` 1 and 2) fade out like the grey one | human |
+| After the review fixes: warps into two overlapping `above_cursor = 2` layers, 4 points | Always outside of both layers, at the nearest free edge | script |
+| After the review fixes: `transform = 1` given with `hl.monitor` to the output with the demo insets, then `transform = 0` | Insets refused while it is turned (1280×800), back to 1230×750 after | script |
+| After the review fixes: the absolute pointer, warps, the screenshot and the demo bar again | As above | script |
 
 ### Colour, free placement in a margin, insets too large, physical size
 
@@ -409,6 +433,17 @@ tested with `AQ_NO_ATOMIC=1`.
 - `above_cursor` was tested with one output only, and not with pointer
   constraints (games that lock or confine the pointer).
 - Only scale 1 was tested. Insets are in output pixels.
+- With a fractional scale, the size of the desktop (not of the mode) must
+  divide by the scale; if it does not, Hyprland picks a scale close to it, as
+  for any mode (read in the code).
+- `scale = auto` computes the density from the pixels of the desktop and the
+  millimetres of the whole screen, so it can pick a smaller scale (read in
+  the code).
+- An `above_cursor = 2` layer that appears under the pointer does not push
+  it out: the pointer moves freely inside until it leaves (read in the code).
+- On an HDR or wide colour output, the margins and the `in_insets` layers are
+  probably drawn without the colour management of the output (read in the
+  code, not tested).
 - No unit or `hyprtester` tests, and no wiki page.
 - Not tested: real hardware, multi-GPU, HDR, screen sharing, mirrored outputs,
   a real lock screen app such as hyprlock.

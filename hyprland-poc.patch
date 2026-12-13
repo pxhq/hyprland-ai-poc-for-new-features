@@ -34,24 +34,35 @@ index 25b1c04f8..8c23f03df 100644
  
      static_assert(sizeof(LAYER_RULE_EFFECT_DESCS) / sizeof(SLayerRuleEffectDesc) == LE::LAYER_RULE_EFFECT_LAST_STATIC - 1);
 diff --git a/src/config/shared/monitor/MonitorRule.cpp b/src/config/shared/monitor/MonitorRule.cpp
-index cbc7da616..f484eb812 100644
+index cbc7da616..5aa35c8c3 100644
 --- a/src/config/shared/monitor/MonitorRule.cpp
 +++ b/src/config/shared/monitor/MonitorRule.cpp
-@@ -12,8 +12,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
+@@ -12,8 +12,10 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
      const auto SAME_BITNESS      = other.m_enable10bit == m_enable10bit;
      const auto SAME_DRM_MODELINE = !std::memcmp(&m_drmMode, &other.m_drmMode, sizeof(m_drmMode));
      const auto SAME_ENABLED      = other.m_disabled == m_disabled;
-+    const auto SAME_INSETS       = m_insets == other.m_insets;
++    // insets are refused with a transform, which only a full apply checks
++    const auto SAME_INSETS = m_insets == other.m_insets && (m_insets == Desktop::CReservedArea{} || m_transform == other.m_transform);
  
 -    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE)
 +    if (!SAME_ENABLED || !SAME_RES || !SAME_REFRESH || !SAME_SCALE || !SAME_BITNESS || !SAME_DRM_MODELINE || !SAME_INSETS)
          return COMPARISON_NO_MATCH;
  
      // Soft props
-@@ -26,8 +27,9 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
-     const auto SAME_AUTO_DIR  = m_autoDir == other.m_autoDir;
-     const auto SAME_RESERVED  = m_reservedArea == other.m_reservedArea;
-     const auto SAME_MIRROR    = m_mirrorOf == other.m_mirrorOf;
+@@ -21,13 +23,14 @@ eMonitorRuleComparisonResult CMonitorRule::compare(const CMonitorRule& other) co
+         other.m_sdrMinLuminance == m_sdrMinLuminance && other.m_sdrMaxLuminance == m_sdrMaxLuminance && other.m_supportsWideColor == m_supportsWideColor &&
+         other.m_supportsHDR == m_supportsHDR && other.m_minLuminance == m_minLuminance && other.m_maxLuminance == m_maxLuminance && other.m_maxAvgLuminance == m_maxAvgLuminance &&
+         other.m_iccFile == m_iccFile;
+-    const auto SAME_POS       = m_offset == other.m_offset;
+-    const auto SAME_TRANSFORM = m_transform == other.m_transform;
+-    const auto SAME_AUTO_DIR  = m_autoDir == other.m_autoDir;
+-    const auto SAME_RESERVED  = m_reservedArea == other.m_reservedArea;
+-    const auto SAME_MIRROR    = m_mirrorOf == other.m_mirrorOf;
++    const auto SAME_POS          = m_offset == other.m_offset;
++    const auto SAME_TRANSFORM    = m_transform == other.m_transform;
++    const auto SAME_AUTO_DIR     = m_autoDir == other.m_autoDir;
++    const auto SAME_RESERVED     = m_reservedArea == other.m_reservedArea;
++    const auto SAME_MIRROR       = m_mirrorOf == other.m_mirrorOf;
 +    const auto SAME_INSETS_COLOR = m_insetsColor == other.m_insetsColor;
  
 -    if (!SAME_CM || !SAME_POS || !SAME_TRANSFORM || !SAME_AUTO_DIR || !SAME_RESERVED || !SAME_MIRROR)
@@ -379,7 +390,7 @@ index c37e48c93..ab8966edf 100644
          virtual void                        moveTo(const Vector2D& pos) override;
          virtual bool                        enabled() const override;
 diff --git a/src/pointer/PointerManager.cpp b/src/pointer/PointerManager.cpp
-index 54eb8cb2f..ffb929a0d 100644
+index 54eb8cb2f..fa23a0775 100644
 --- a/src/pointer/PointerManager.cpp
 +++ b/src/pointer/PointerManager.cpp
 @@ -23,6 +23,7 @@
@@ -504,21 +515,26 @@ index 54eb8cb2f..ffb929a0d 100644
  }
  
  Vector2D CPointerManager::transformedHotspot(PHLMONITOR pMonitor) {
-@@ -903,10 +961,27 @@ void CPointerManager::damageIfSoftware() {
+@@ -903,10 +961,32 @@ void CPointerManager::damageIfSoftware() {
      }
  }
  
 +// above_cursor = 2: a position inside such a layer (warps, absolute devices) goes to the nearest of its edges that is on a monitor
 +Vector2D CPointerManager::outsideBlockingLayers(Vector2D pos) {
-+    for (auto const& box : cursorBlockingBoxes()) {
++    const auto BOXES  = cursorBlockingBoxes();
++    const auto INSIDE = [](const CBox& box, const Vector2D& p) { return p.x >= box.x && p.x < box.x + box.w && p.y >= box.y && p.y < box.y + box.h; };
++    // an edge can be inside another such layer, when they overlap
++    const auto FREE = [&](const Vector2D& p) { return closestValid(p) == p && std::ranges::none_of(BOXES, [&p, &INSIDE](const CBox& box) { return INSIDE(box, p); }); };
++
++    for (auto const& box : BOXES) {
 +        const auto POS = pos;
-+        if (POS.x < box.x || POS.x >= box.x + box.w || POS.y < box.y || POS.y >= box.y + box.h)
++        if (!INSIDE(box, POS))
 +            continue;
 +
 +        std::array<Vector2D, 4> edges = {Vector2D{box.x - BLOCKED_GAP, POS.y}, Vector2D{box.x + box.w, POS.y}, Vector2D{POS.x, box.y - BLOCKED_GAP},
 +                                         Vector2D{POS.x, box.y + box.h}};
 +        std::ranges::sort(edges, {}, [&POS](const Vector2D& p) { return p.distanceSq(POS); });
-+        if (const auto IT = std::ranges::find_if(edges, [this](const Vector2D& p) { return closestValid(p) == p; }); IT != edges.end())
++        if (const auto IT = std::ranges::find_if(edges, FREE); IT != edges.end())
 +            pos = *IT;
 +    }
 +
@@ -533,7 +549,7 @@ index 54eb8cb2f..ffb929a0d 100644
  
      if (!g_pInputManager->isLocked()) {
          recheckEnteredOutputs();
-@@ -920,6 +995,26 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
+@@ -920,6 +1000,26 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
      const auto oldPos = m_pointerPos;
      auto       newPos = oldPos + Vector2D{std::isnan(deltaLogical.x) ? 0.0 : deltaLogical.x, std::isnan(deltaLogical.y) ? 0.0 : deltaLogical.y};
  
@@ -560,7 +576,7 @@ index 54eb8cb2f..ffb929a0d 100644
      if (!g_pInputManager->isLocked())
          PROTO::inputCapture->motion(newPos, deltaLogical);
  
-@@ -938,12 +1033,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -938,12 +1038,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      if (!std::isnan(abs.y))
          abs.y = std::clamp(abs.y, 0.0, 1.0);
  
@@ -578,7 +594,7 @@ index 54eb8cb2f..ffb929a0d 100644
          if (EXTENT.x > bottomRight.x)
              bottomRight.x = EXTENT.x;
          if (EXTENT.y > bottomRight.y)
-@@ -960,9 +1056,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -960,9 +1061,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      auto                outputMappedArea = [&mappedArea](const std::string& output) {
          if (output == "current") {
              if (const auto PLASTMONITOR = Desktop::focusState()->monitor(); PLASTMONITOR)
@@ -590,7 +606,7 @@ index 54eb8cb2f..ffb929a0d 100644
          return mappedArea;
      };
  
-@@ -1004,7 +1100,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1004,7 +1105,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
              if (MONITOR->m_output != SOURCEOUTPUT)
                  continue;
  
@@ -599,7 +615,7 @@ index 54eb8cb2f..ffb929a0d 100644
              coordinateTransform  = MONITOR->m_transform;
              mappedToSourceOutput = true;
              break;
-@@ -1021,6 +1117,12 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1021,6 +1122,12 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
          m_pointerPos      = mappedToSourceOutput ? mappedArea.closestPoint(MAPPED) : MAPPED;
      }
  
@@ -658,7 +674,7 @@ index 2dd29fdc4..63c20feed 100644
      if (m_resource->version() >= 2)
          m_resource->sendDone();
 diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
-index cb2801c52..ccd4631c5 100644
+index cb2801c52..f3d609794 100644
 --- a/src/render/OpenGL.cpp
 +++ b/src/render/OpenGL.cpp
 @@ -27,6 +27,7 @@
@@ -675,14 +691,21 @@ index cb2801c52..ccd4631c5 100644
              g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
 -            setViewport(0, 0, PMONITOR->m_pixelSize.x, PMONITOR->m_pixelSize.y);
 +
-+            // with insets, the desktop is drawn inside the margins
++            // with insets, the desktop is drawn inside the margins. The copy is clipped by the damage: it moves too, for the copy only
 +            const auto DESKTOP = PMONITOR->desktopBox();
 +            setViewport(DESKTOP.x, DESKTOP.y, DESKTOP.width, DESKTOP.height);
 +            ctx.m_data.damage.translate(DESKTOP.pos());
              g_pHyprRenderer->setProjectionType(ctx, RPT_OUTPUT);
              ctx.m_data.transformDamage = true;
  
-@@ -913,6 +918,9 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+@@ -908,11 +913,16 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+             else
+                 renderTexturePrimitive(ctx, finalTexture, finalBox);
+ 
++            ctx.m_data.damage.translate(-DESKTOP.pos());
++
+             for (size_t i = 0; i < postProcessCount; ++i)
+                 postProcessFBs[i]->setImageDescription(savedDescriptions[i]);
  
              blend(true);
  
@@ -692,7 +715,7 @@ index cb2801c52..ccd4631c5 100644
              g_pHyprRenderer->setProjectionType(ctx, RPT_MONITOR);
              ctx.m_data.transformDamage = false;
          }
-@@ -1099,6 +1107,48 @@ bool CHyprOpenGLImpl::blendEnabled() const {
+@@ -1099,6 +1109,48 @@ bool CHyprOpenGLImpl::blendEnabled() const {
      return m_blend;
  }
  
@@ -754,10 +777,10 @@ index ffaa353ed..b66bba97e 100644
          void renderRectWithDamageInternal(CRenderContext& ctx, const CBox&, const CHyprColor&, const SRectRenderData& data);
          WP<CShader> renderScreenShaderInternal(CRenderContext& ctx);
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index a748a5457..c672ff01a 100644
+index a748a5457..d2dc11d9d 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
-@@ -1017,12 +1017,21 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
+@@ -1017,12 +1017,22 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
      if (!pLayer)
          return;
  
@@ -772,14 +795,15 @@ index a748a5457..c672ff01a 100644
          return;
  
 +    // on the monitor, above_cursor layers (1 or 2) are drawn once, after the cursor. Their popups are not:
-+    // they stay with the other popups, under the cursor, so the cursor can be seen in a menu
-+    if (!popups && !workspaceScene && !lockscreen && (pLayer->m_ruleApplicator->aboveCursor().valueOrDefault() != 0) != m_renderingAboveCursor)
++    // they stay with the other popups, under the cursor, so the cursor can be seen in a menu.
++    // A snapshot (for the fade out) draws them like any layer
++    if (!popups && !workspaceScene && !lockscreen && !ctx.m_renderingSnapshot && (pLayer->m_ruleApplicator->aboveCursor().valueOrDefault() != 0) != m_renderingAboveCursor)
 +        return;
 +
      // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
      if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && g_pSessionLockManager->isSessionLocked()) ||
          (lockscreen && !pLayer->m_ruleApplicator->aboveLock().valueOrDefault()))
-@@ -1183,6 +1192,22 @@ void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLoc
+@@ -1183,6 +1193,22 @@ void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLoc
          &renderdata);
  }
  
@@ -802,7 +826,7 @@ index a748a5457..c672ff01a 100644
  void IHyprRenderer::renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode) {
      renderBackground(ctx, pMonitor);
  
-@@ -2462,6 +2487,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+@@ -2462,6 +2488,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
          Pointer::mgr()->renderSoftwareCursorsFor(ctx, pMonitor->m_self.lock(), NOW, ctx.m_data.damage);
      }
  
@@ -812,7 +836,7 @@ index a748a5457..c672ff01a 100644
      if (pMonitor->m_dpmsBlackOpacity->value() != 0.F) {
          // render the DPMS black if we are animating
          CRectPassElement::SRectData data;
-@@ -2490,6 +2518,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+@@ -2490,6 +2519,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
  
      Event::bus()->m_events.render.stage.emit({RENDER_POST, pMonitor, std::nullopt});
  
@@ -825,7 +849,7 @@ index a748a5457..c672ff01a 100644
      pMonitor->m_output->state->addDamage(frameDamage);
      bool submitted = true;
      if (commit)
-@@ -2879,8 +2913,14 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2879,8 +2914,14 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
          if (exclusiveZone != (PSTATE->exclusive > 0))
              continue;
  
@@ -842,7 +866,7 @@ index a748a5457..c672ff01a 100644
              bounds = full_area;
          else
              bounds = *usableArea;
-@@ -2935,6 +2975,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2935,6 +2976,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
          else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
              box.y -= PSTATE->margin.bottom;
  
@@ -852,7 +876,7 @@ index a748a5457..c672ff01a 100644
          if (box.width <= 0 || box.height <= 0) {
              LOG(Log::ERR, "LayerSurface {:x} has a negative/zero w/h???", rc<uintptr_t>(ls.get()));
              continue;
-@@ -2944,7 +2987,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2944,7 +2988,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
  
          ls->m_geometry = box;
  
