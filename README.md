@@ -99,8 +99,9 @@ hl.layer_rule({ match = { namespace = "^my-widget$" }, above_cursor = 2 })
   set an empty input region, as usual in Wayland.
 - With 2, a relative move stops at the edge of the layer, one axis at a time:
   the pointer slides along the layer and never jumps over it, even when it
-  moves fast. A position inside the layer coming from an absolute device or a
-  warp goes to the nearest edge of the layer that is on an output.
+  moves fast. A position inside the layer coming from a warp goes to the
+  nearest edge of the layer that is on an output. Absolute devices are not
+  blocked: see the known limits.
 - Only shown layers count: a layer hidden by a fullscreen window (a `top`
   layer) or faded out is not an invisible wall.
 - With 2, the layer is a wall on purpose: a layer as wide as the output, in the
@@ -340,6 +341,10 @@ tested with `AQ_NO_ATOMIC=1`.
 - Insets that leave a desktop of only a few pixels are accepted.
 - `above_cursor = 2` blocks the box of the layer, not its input region, and not
   its popups.
+- `above_cursor = 2` does not block absolute devices (tablets, the mouse of a
+  VM): they can put the pointer inside the layer. An earlier version of this
+  README said the opposite; only warps had been tested. Found later by a
+  script test, with a fake absolute mouse.
 - A popup that overlaps an `above_cursor` layer (its own or another one) is
   drawn under it.
 - When an `above_cursor` layer appears or moves under a cursor that does not
