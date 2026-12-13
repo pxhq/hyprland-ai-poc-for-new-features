@@ -622,6 +622,29 @@ index 72e24d708..65c414dea 100644
  
              SP<Aquamarine::IBuffer> cursorFrontBuffer;
          };
+diff --git a/src/protocols/core/Output.cpp b/src/protocols/core/Output.cpp
+index 2dd29fdc4..63c20feed 100644
+--- a/src/protocols/core/Output.cpp
++++ b/src/protocols/core/Output.cpp
+@@ -81,8 +81,16 @@ void CWLOutputResource::updateState() {
+ 
+     m_resource->sendMode(WL_OUTPUT_MODE_CURRENT, m_monitor->m_pixelSize.x, m_monitor->m_pixelSize.y, m_monitor->m_refreshRate * 1000.0);
+ 
+-    m_resource->sendGeometry(m_monitor->m_position.x, m_monitor->m_position.y, m_monitor->m_output->physicalSize.x, m_monitor->m_output->physicalSize.y,
+-                             m_monitor->m_output->subpixel, m_monitor->m_output->make.c_str(), m_monitor->m_output->model.c_str(), m_monitor->m_transform);
++    // with insets, the output is only the desktop: its physical size is the part of the screen it covers
++    auto physicalSize = m_monitor->m_output->physicalSize;
++    if (m_monitor->hasInsets()) {
++        const auto& INSETS     = m_monitor->m_insets;
++        const auto  OUTPUTSIZE = m_monitor->m_pixelSize + Vector2D{INSETS.left() + INSETS.right(), INSETS.top() + INSETS.bottom()};
++        physicalSize           = (physicalSize * m_monitor->m_pixelSize / OUTPUTSIZE).round();
++    }
++
++    m_resource->sendGeometry(m_monitor->m_position.x, m_monitor->m_position.y, physicalSize.x, physicalSize.y, m_monitor->m_output->subpixel, m_monitor->m_output->make.c_str(),
++                             m_monitor->m_output->model.c_str(), m_monitor->m_transform);
+ 
+     if (m_resource->version() >= 2)
+         m_resource->sendDone();
 diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
 index cb2801c52..89d240774 100644
 --- a/src/render/OpenGL.cpp

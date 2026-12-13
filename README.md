@@ -8,7 +8,7 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
-Patch against **Hyprland v0.57.2**: 20 files, +353 / −25 lines.
+Patch against **Hyprland v0.57.2**: 21 files, +363 / −27 lines.
 
 This branch holds the latest version. Older ones are kept on their own branches:
 
@@ -42,6 +42,10 @@ hl.monitor({ output = "DP-1", mode = "1920x1080", insets = { top = 20, right = 0
   image. Here the compositor does the work, so it does not depend on the driver.
 - For Hyprland, the output is just smaller, so windows, fullscreen, popups, the
   cursor and drag-and-drop all stop at the edge, with no code for each of them.
+- Clients see the same smaller output: `wl_output` gives the desktop as its
+  mode, with a physical size in millimetres reduced in proportion (so the DPI
+  stays right), and `xdg_output` gives the same logical size. Screenshots show
+  the desktop only, without the margins.
 - The hardware cursor is kept. Its plane is moved by the insets. Near an edge
   that has a margin, the cursor is painted instead, so it is cut at the edge
   like at the edge of the screen. Near an edge without a margin, it stays on
@@ -192,6 +196,8 @@ The menu test window (`tools/settings-test/MenuTest.qml`) opens two kinds of men
   a cursor that would reach a margin switches to the painted cursor, and back
   to the plane when it leaves.
 - `warpAbsolute()` maps absolute devices on the whole images, margins included.
+- `wl_output.geometry` sends the physical size of the desktop part of the
+  screen, in proportion with the insets (`Output.cpp`).
 - Outputs with insets block direct scanout.
 - `above_cursor` layers are skipped by the normal pass and drawn once after the
   software cursor (`renderAboveCursorLayers()`, `Renderer.cpp`). Their popups
@@ -246,7 +252,7 @@ repository owner watched the test; *script* means Claude ran and checked it
 with scripts in the VM (`hyprctl`, debugfs, fake input devices), and no human
 watched it.
 
-### Latest changes (colour, free placement in a margin, insets too large)
+### Latest changes (colour, free placement in a margin, insets too large, physical size)
 
 One output, 1280×800, insets top 20, bottom 30 and left 50. The tests of the
 third iteration below were not run again, except the ones in this table.
@@ -259,6 +265,8 @@ third iteration below were not run again, except the ones in this table.
 | Colour of the margins, from the settings app (swatches and a typed code) | The whole frame takes the colour | human |
 | Insets that leave no desktop (top 400 + bottom 400) | Ignored: the desktop is 1280×800 and the error overlay is shown. It goes away with "Reset" | script, then human |
 | Session locked by the small test client, with the demo bar and the three test bars of the settings app (all `poc-bar`, so `above_lock = 1`) | They all stay in their margins during the lock | human |
+| What clients see, read with `wayland-info` (the output is 320×200 mm): the demo insets, then none, then only right 100 | Demo: mode and logical size 1230×750, 308×188 mm. None: 1280×800, 320×200 mm. Right 100: 1180×800, 295×200 mm | script |
+| Screenshot taken inside the session (`grim`), with the demo bar in its top margin | 1230×750, the desktop only: no margins, no `in_insets` bar | script |
 
 ### Third iteration (`above_cursor`)
 
@@ -323,6 +331,12 @@ tested with `AQ_NO_ATOMIC=1`.
   margin when the cursor moves (read in the code, not checked).
 - `hyprctl monitors` shows the reduced size as the resolution and does not
   show the insets.
+- Tools that arrange outputs with `wlr-output-management` (such as wdisplays or
+  kanshi) get the native mode, as this protocol describes the device. They may
+  think the output is larger than its desktop (read in the code, not tested).
+- An `in_insets` layer is placed outside of the output that clients see, while
+  wlr-layer-shell describes anchors on the edges of the output. Clients cannot
+  tell the difference, as they never get their position.
 - Insets that leave a desktop of only a few pixels are accepted.
 - `above_cursor = 2` blocks the box of the layer, not its input region, and not
   its popups.
