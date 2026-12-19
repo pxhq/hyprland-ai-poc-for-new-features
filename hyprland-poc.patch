@@ -244,10 +244,10 @@ index 8c60528d3..4ed91cc11 100644
  
          auto [surf, local] = ls->m_layerSurface->m_surface->at(pos - ls->m_geometry.pos(), true);
 diff --git a/src/desktop/view/LayerSurface.cpp b/src/desktop/view/LayerSurface.cpp
-index 17b756ced..f80727fb0 100644
+index 17b756ced..7332d16cf 100644
 --- a/src/desktop/view/LayerSurface.cpp
 +++ b/src/desktop/view/LayerSurface.cpp
-@@ -177,6 +177,32 @@ bool CLayerSurface::isHiddenByFullscreen(const PHLMONITOR& monitor) const {
+@@ -177,6 +177,40 @@ bool CLayerSurface::isHiddenByFullscreen(const PHLMONITOR& monitor) const {
      return m_layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP && !(m_flags & LAYER_FLAG_ABOVE_FULLSCREEN) && Fullscreen::controller()->hasFullscreen(monitor, true);
  }
  
@@ -273,6 +273,14 @@ index 17b756ced..f80727fb0 100644
 +    return {};
 +}
 +
++Config::INTEGER CLayerSurface::aboveCursor() const {
++    // a background or bottom layer would be drawn over the windows, but clicks would still go to them
++    if (m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP)
++        return 0;
++
++    return m_ruleApplicator->aboveCursor().valueOrDefault();
++}
++
 +bool CLayerSurface::inInsets() const {
 +    return m_ruleApplicator && m_ruleApplicator->inInsets().valueOrDefault() && !insetBox().empty();
 +}
@@ -280,41 +288,105 @@ index 17b756ced..f80727fb0 100644
  void CLayerSurface::onMap() {
      LOG(Log::DEBUG, "LayerSurface {:x} mapped", rc<uintptr_t>(m_layerSurface.get()));
  
-@@ -338,6 +364,10 @@ void CLayerSurface::onCommit() {
-     CBox geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
-     g_pHyprRenderer->damageBox(geomFixed);
+@@ -335,8 +369,14 @@ void CLayerSurface::onCommit() {
+     if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
+         PMONITOR->m_blurFBDirty = true;
  
-+    // drawn in a margin, where damageBox does not reach. The margins are repainted at every frame: a frame is enough
-+    if (inInsets())
-+        PMONITOR->scheduleFrame();
+-    CBox geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
+-    g_pHyprRenderer->damageBox(geomFixed);
++    // in_insets: drawn in a margin, outside of any desktop, and the margins are repainted at every frame: a frame is enough
++    const bool INSETS = inInsets();
 +
++    CBox       geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
++    if (INSETS)
++        PMONITOR->scheduleFrame();
++    else
++        g_pHyprRenderer->damageBox(geomFixed);
+ 
      if (m_layerSurface->m_current.committed != 0) {
          if (m_layerSurface->m_current.committed & CLayerShellResource::eCommittedState::STATE_LAYER && m_layerSurface->m_current.layer != m_layer) {
+@@ -439,7 +479,8 @@ void CLayerSurface::onCommit() {
  
+     m_keyboardInteractivity = m_layerSurface->m_current.keyboardInteractivity;
+ 
+-    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), m_position.x, m_position.y);
++    if (!INSETS)
++        g_pHyprRenderer->damageSurface(m_wlSurface->resource(), m_position.x, m_position.y);
+ 
+     updateSurfaceScaleTransformDetails();
+ }
 diff --git a/src/desktop/view/LayerSurface.hpp b/src/desktop/view/LayerSurface.hpp
-index 8b4da16e8..2b453a295 100644
+index 8b4da16e8..2effda495 100644
 --- a/src/desktop/view/LayerSurface.hpp
 +++ b/src/desktop/view/LayerSurface.hpp
-@@ -63,6 +63,8 @@ namespace Desktop::View {
+@@ -63,6 +63,9 @@ namespace Desktop::View {
          WP<CLayerShellResource>                                   m_layerSurface;
          bool                                                      shouldBlur() const;
          bool                                                      isHiddenByFullscreen(const PHLMONITOR& monitor) const;
-+        CBox                                                      insetBox() const; // in_insets: the inset (margin) it is drawn in, in output buffer pixels
-+        bool                                                      inInsets() const; // in_insets, and its edge has a margin (else it is a normal layer)
++        CBox                                                      insetBox() const;    // in_insets: the inset (margin) it is drawn in, in output buffer pixels
++        bool                                                      inInsets() const;    // in_insets, and its edge has a margin (else it is a normal layer)
++        Config::INTEGER                                           aboveCursor() const; // the above_cursor rule, for top and overlay layers only
  
          LayerFlags                                                m_flags = LAYER_FLAG_NONE;
  
+diff --git a/src/managers/input/Touch.cpp b/src/managers/input/Touch.cpp
+index 92c1fe93c..c400c15a7 100644
+--- a/src/managers/input/Touch.cpp
++++ b/src/managers/input/Touch.cpp
+@@ -55,7 +55,7 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
+     if (PMONITOR != Desktop::focusState()->monitor())
+         Desktop::focusState()->rawMonitorFocus(PMONITOR);
+ 
+-    const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
++    const auto TOUCH_COORDS = PMONITOR->touchPos(e.pos);
+ 
+     m_touchData.lastTouchPos = TOUCH_COORDS;
+ 
+@@ -205,7 +205,7 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+     const bool SWIPE_FINGER = m_touchData.workspaceSwipe && m_touchData.workspaceSwipe->device == device && m_touchData.workspaceSwipe->id == e.touchID;
+     const auto PMONITOR     = SWIPE_FINGER ? m_touchData.workspaceSwipe->monitor.lock() : Desktop::focusState()->monitor();
+     if (PMONITOR)
+-        m_touchData.lastTouchPos = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
++        m_touchData.lastTouchPos = PMONITOR->touchPos(e.pos);
+ 
+     Event::SCallbackInfo info;
+     Event::bus()->m_events.input.touch.motion.emit(e, info);
+@@ -237,12 +237,12 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+     }
+     if (m_touchData.touchFocusLockSurface) {
+         const auto PMONITOR     = State::monitorState()->query().id(m_touchData.touchFocusLockSurface->iMonitorID).run();
+-        const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
++        const auto TOUCH_COORDS = PMONITOR->touchPos(e.pos);
+         const auto LOCAL        = TOUCH_COORDS - PMONITOR->m_position;
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
+     } else if (validMapped(m_touchData.touchFocusWindow)) {
+         const auto PMONITOR     = m_touchData.touchFocusWindow->m_monitor.lock();
+-        const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
++        const auto TOUCH_COORDS = PMONITOR->touchPos(e.pos);
+         auto       local        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
+         if (m_touchData.touchFocusWindow->backend().isX11())
+             local = m_touchData.touchFocusWindow->backend().surfaceLocalToBuffer(local);
+@@ -250,7 +250,7 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, local);
+     } else if (validMapped(m_touchData.touchFocusLS)) {
+         const auto PMONITOR     = m_touchData.touchFocusLS->m_monitor.lock();
+-        const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
++        const auto TOUCH_COORDS = PMONITOR->touchPos(e.pos);
+         const auto LOCAL        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
+ 
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
 diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
-index 7775fcac3..aef451243 100644
+index 7775fcac3..2fd742ba3 100644
 --- a/src/output/Monitor.cpp
 +++ b/src/output/Monitor.cpp
-@@ -921,6 +921,23 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
+@@ -921,6 +921,24 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
  
      m_pixelSize = m_size;
  
 +    m_insets = RULE->m_insets;
 +    if (hasInsets() && RULE->m_transform != WL_OUTPUT_TRANSFORM_NORMAL) {
 +        LOG(Log::ERR, "Monitor {}: insets are not supported with a transform, ignoring them", m_name);
++        ErrorOverlay::overlay()->queueError(std::format("Insets of monitor {} are not supported with a transform, so they are ignored", m_name));
 +        m_insets = {};
 +    }
 +
@@ -332,7 +404,7 @@ index 7775fcac3..aef451243 100644
      m_output->state->setMaxBpc(RULE->m_enable10bit ? 10 : 8);
  
      static constexpr auto formats10bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010});
-@@ -1665,6 +1682,24 @@ CBox CMonitor::logicalBox() const {
+@@ -1665,6 +1683,35 @@ CBox CMonitor::logicalBox() const {
      return {m_position, m_size};
  }
  
@@ -349,6 +421,17 @@ index 7775fcac3..aef451243 100644
 +    return {m_position - TOPLEFT, m_size + TOPLEFT + Vector2D{m_insets.right(), m_insets.bottom()} / m_scale};
 +}
 +
++Vector2D CMonitor::touchPos(const Vector2D& fraction) const {
++    if (!hasInsets())
++        return m_position + fraction * m_size;
++
++    // a touch screen covers the whole image, margins included: a touch in a margin goes to the nearest desktop edge
++    const auto IMAGE   = logicalBoxWithInsets();
++    const auto POS     = IMAGE.pos() + fraction * IMAGE.size();
++    const auto DESKTOP = logicalBox();
++    return {std::clamp(POS.x, DESKTOP.x, DESKTOP.x + DESKTOP.w - 1), std::clamp(POS.y, DESKTOP.y, DESKTOP.y + DESKTOP.h - 1)};
++}
++
 +CRegion CMonitor::insetsRegion() const {
 +    const auto OUTPUTSIZE = m_pixelSize + Vector2D{m_insets.left() + m_insets.right(), m_insets.top() + m_insets.bottom()};
 +    return CRegion{0, 0, OUTPUTSIZE.x, OUTPUTSIZE.y}.subtract(CRegion{desktopBox()});
@@ -357,7 +440,7 @@ index 7775fcac3..aef451243 100644
  CBox CMonitor::logicalBoxMinusReserved() const {
      return m_reservedArea.apply(logicalBox());
  }
-@@ -1968,7 +2003,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
+@@ -1968,7 +2015,7 @@ uint16_t CMonitor::isDSBlocked(bool full) {
          return reasons;
      }
  
@@ -367,7 +450,7 @@ index 7775fcac3..aef451243 100644
          if (!full)
              return reasons;
 diff --git a/src/output/Monitor.hpp b/src/output/Monitor.hpp
-index c37e48c93..ab8966edf 100644
+index c37e48c93..757c455ae 100644
 --- a/src/output/Monitor.hpp
 +++ b/src/output/Monitor.hpp
 @@ -85,6 +85,7 @@ namespace Monitor {
@@ -378,19 +461,20 @@ index c37e48c93..ab8966edf 100644
  
          CMonitorState               m_state;
          CDamageRing                 m_damage;
-@@ -304,6 +305,10 @@ namespace Monitor {
+@@ -304,6 +305,11 @@ namespace Monitor {
          virtual Hyprutils::Math::eTransform transform() const override;
          virtual CBox                        logicalBox() const override;
          virtual CBox                        logicalBoxMinusReserved() const override;
 +        bool                                hasInsets() const;
-+        CBox                                desktopBox() const;           // where the desktop is drawn, in output buffer pixels
-+        CBox                                logicalBoxWithInsets() const; // the whole image, margins included, in layout coordinates
-+        CRegion                             insetsRegion() const;         // the margins, in output buffer pixels
++        CBox                                desktopBox() const;                       // where the desktop is drawn, in output buffer pixels
++        CBox                                logicalBoxWithInsets() const;             // the whole image, margins included, in layout coordinates
++        CRegion                             insetsRegion() const;                     // the margins, in output buffer pixels
++        Vector2D                            touchPos(const Vector2D& fraction) const; // a touch, given as a fraction of the screen, in layout coordinates
          virtual Vector2D                    middle() const override;
          virtual void                        moveTo(const Vector2D& pos) override;
          virtual bool                        enabled() const override;
 diff --git a/src/pointer/PointerManager.cpp b/src/pointer/PointerManager.cpp
-index 54eb8cb2f..fa23a0775 100644
+index 54eb8cb2f..f07989ba0 100644
 --- a/src/pointer/PointerManager.cpp
 +++ b/src/pointer/PointerManager.cpp
 @@ -23,6 +23,7 @@
@@ -419,7 +503,7 @@ index 54eb8cb2f..fa23a0775 100644
 +
 +    for (auto const& lsl : m->m_layerSurfaceLayers) {
 +        for (auto const& ls : lsl) {
-+            if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->m_ruleApplicator->aboveCursor().valueOrDefault() != 0 &&
++            if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->aboveCursor() != 0 &&
 +                !box.intersection(ls->m_geometry.copy().translate(-m->m_position)).empty())
 +                return true;
 +        }
@@ -441,7 +525,7 @@ index 54eb8cb2f..fa23a0775 100644
 +    for (auto const& m : State::monitorState()->monitors()) {
 +        for (auto const& lsl : m->m_layerSurfaceLayers) {
 +            for (auto const& ls : lsl) {
-+                if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->m_ruleApplicator->aboveCursor().valueOrDefault() == 2)
++                if (ls && ls->mapped() && ls->alphaNonZero() && !ls->isHiddenByFullscreen(m) && !ls->inInsets() && ls->aboveCursor() == 2)
 +                    boxes.emplace_back(ls->m_geometry);
 +            }
 +        }
@@ -549,34 +633,42 @@ index 54eb8cb2f..fa23a0775 100644
  
      if (!g_pInputManager->isLocked()) {
          recheckEnteredOutputs();
-@@ -920,6 +1000,26 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
+@@ -920,6 +1000,34 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
      const auto oldPos = m_pointerPos;
      auto       newPos = oldPos + Vector2D{std::isnan(deltaLogical.x) ? 0.0 : deltaLogical.x, std::isnan(deltaLogical.y) ? 0.0 : deltaLogical.y};
  
-+    // above_cursor = 2: the move stops at the layer's edge, one axis at a time,
-+    // so the pointer slides along the layer and never jumps over it
++    // above_cursor = 2: a move that crosses an edge of the layer where the layer is stops at that edge,
++    // one axis at a time, so the pointer slides along the layer and never jumps over it, even at a corner
 +    const auto BLOCKING = cursorBlockingBoxes();
 +    for (auto const& box : BLOCKING) {
-+        if (oldPos.y < box.y || oldPos.y >= box.y + box.h)
-+            continue;
++        double edge = 0, stop = 0;
 +        if (oldPos.x < box.x && newPos.x >= box.x)
-+            newPos.x = box.x - BLOCKED_GAP;
++            edge = box.x, stop = box.x - BLOCKED_GAP;
 +        else if (oldPos.x >= box.x + box.w && newPos.x < box.x + box.w)
-+            newPos.x = box.x + box.w;
++            edge = stop = box.x + box.w;
++        else
++            continue;
++        const double Y = oldPos.y + (newPos.y - oldPos.y) * (edge - oldPos.x) / (newPos.x - oldPos.x); // where the move crosses the edge
++        if (Y >= box.y && Y < box.y + box.h)
++            newPos.x = stop;
 +    }
 +    for (auto const& box : BLOCKING) {
-+        if (newPos.x < box.x || newPos.x >= box.x + box.w)
-+            continue;
++        double edge = 0, stop = 0;
 +        if (oldPos.y < box.y && newPos.y >= box.y)
-+            newPos.y = box.y - BLOCKED_GAP;
++            edge = box.y, stop = box.y - BLOCKED_GAP;
 +        else if (oldPos.y >= box.y + box.h && newPos.y < box.y + box.h)
-+            newPos.y = box.y + box.h;
++            edge = stop = box.y + box.h;
++        else
++            continue;
++        const double X = oldPos.x + (newPos.x - oldPos.x) * (edge - oldPos.y) / (newPos.y - oldPos.y);
++        if (X >= box.x && X < box.x + box.w)
++            newPos.y = stop;
 +    }
 +
      if (!g_pInputManager->isLocked())
          PROTO::inputCapture->motion(newPos, deltaLogical);
  
-@@ -938,12 +1038,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -938,12 +1046,13 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      if (!std::isnan(abs.y))
          abs.y = std::clamp(abs.y, 0.0, 1.0);
  
@@ -594,7 +686,7 @@ index 54eb8cb2f..fa23a0775 100644
          if (EXTENT.x > bottomRight.x)
              bottomRight.x = EXTENT.x;
          if (EXTENT.y > bottomRight.y)
-@@ -960,9 +1061,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -960,9 +1069,9 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
      auto                outputMappedArea = [&mappedArea](const std::string& output) {
          if (output == "current") {
              if (const auto PLASTMONITOR = Desktop::focusState()->monitor(); PLASTMONITOR)
@@ -606,7 +698,7 @@ index 54eb8cb2f..fa23a0775 100644
          return mappedArea;
      };
  
-@@ -1004,7 +1105,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1004,7 +1113,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
              if (MONITOR->m_output != SOURCEOUTPUT)
                  continue;
  
@@ -615,7 +707,7 @@ index 54eb8cb2f..fa23a0775 100644
              coordinateTransform  = MONITOR->m_transform;
              mappedToSourceOutput = true;
              break;
-@@ -1021,6 +1122,12 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
+@@ -1021,6 +1130,12 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
          m_pointerPos      = mappedToSourceOutput ? mappedArea.closestPoint(MAPPED) : MAPPED;
      }
  
@@ -777,7 +869,7 @@ index ffaa353ed..b66bba97e 100644
          void renderRectWithDamageInternal(CRenderContext& ctx, const CBox&, const CHyprColor&, const SRectRenderData& data);
          WP<CShader> renderScreenShaderInternal(CRenderContext& ctx);
 diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
-index a748a5457..d2dc11d9d 100644
+index a748a5457..4bfd161c1 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
 @@ -1017,12 +1017,22 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
@@ -797,7 +889,7 @@ index a748a5457..d2dc11d9d 100644
 +    // on the monitor, above_cursor layers (1 or 2) are drawn once, after the cursor. Their popups are not:
 +    // they stay with the other popups, under the cursor, so the cursor can be seen in a menu.
 +    // A snapshot (for the fade out) draws them like any layer
-+    if (!popups && !workspaceScene && !lockscreen && !ctx.m_renderingSnapshot && (pLayer->m_ruleApplicator->aboveCursor().valueOrDefault() != 0) != m_renderingAboveCursor)
++    if (!popups && !workspaceScene && !lockscreen && !ctx.m_renderingSnapshot && (pLayer->aboveCursor() != 0) != m_renderingAboveCursor)
 +        return;
 +
      // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
@@ -814,7 +906,7 @@ index a748a5457..d2dc11d9d 100644
 +    m_renderingAboveCursor = true;
 +    for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
 +        for (auto const& ls : lsl) {
-+            if (!ls || ls->m_ruleApplicator->aboveCursor().valueOrDefault() == 0)
++            if (!ls || ls->aboveCursor() == 0)
 +                continue;
 +
 +            renderLayer(ctx, ls.lock(), pMonitor, time);
@@ -866,17 +958,18 @@ index a748a5457..d2dc11d9d 100644
              bounds = full_area;
          else
              bounds = *usableArea;
-@@ -2935,6 +2976,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2935,6 +2976,10 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
          else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
              box.y -= PSTATE->margin.bottom;
  
-+        if (INSETS) // never out of its margin
++        // never out of its margin. A layer pushed out of it by its own margins keeps its size, and is not seen
++        if (INSETS && !box.intersection(bounds).empty())
 +            box = box.intersection(bounds);
 +
          if (box.width <= 0 || box.height <= 0) {
              LOG(Log::ERR, "LayerSurface {:x} has a negative/zero w/h???", rc<uintptr_t>(ls.get()));
              continue;
-@@ -2944,7 +2988,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
+@@ -2944,7 +2989,9 @@ void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHL
  
          ls->m_geometry = box;
  

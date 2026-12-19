@@ -8,7 +8,7 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
-Patch against **Hyprland v0.57.2**: 22 files, +375 / −33 lines.
+Patch against **Hyprland v0.57.2**: 23 files, +417 / −41 lines.
 
 This branch holds the latest version. Older ones are kept on their own branches:
 
@@ -61,18 +61,48 @@ the code confirmed are fixed:
 - **Fixed:** `above_cursor` layers closed at once, without the fade out of
   other layers.
 
-Measured **in a VM, CPU only**: CPU time of Hyprland, in ms per second, median
-of 3 runs of 15 s, with the demo insets (scripts not in this repository). The
-build measured is the one before the review fixes:
+Then the published patch was reviewed again by another AI model, from its code
+(it did not build or run it). Seven of its eight findings were right; the
+other one was about negative insets, which already count as 0. They are now
+fixed, or written in "Known limits":
 
-| Case | `third-iteration-final` | This version |
-|---|---|---|
-| The cursor moving in circles (a fake absolute mouse, 125 Hz) | 41.2 | 40.0 |
-| An `in_insets` bar redrawn at every frame, nothing else on screen | 38.1 | 34.9 |
-| The same bar, with 4 still windows on the desktop | 46.0 | 34.8 |
+- **Fixed:** with `above_cursor = 2`, a fast diagonal move that started near a
+  corner of the layer, outside it, could cross the layer: each axis was
+  stopped only when the pointer was already in front of the layer. Now a move
+  stops at the first edge of the layer that it crosses.
+- **Fixed:** touch screens were mapped on the desktop only, so a touch landed
+  off by the insets. They are now mapped on the whole image, margins included,
+  like tablets. A touch in a margin goes to the nearest edge of the desktop.
+- **Fixed, from reading the code only, not tested:** a commit of an
+  `in_insets` layer still damaged the outputs next to its margin. It now only
+  schedules a frame.
+- **Fixed:** an `in_insets` layer that its own margins push out of its margin
+  got an empty box, so it never got a configure event, and its client waited.
+  It now keeps its size, and is not seen.
+- **Fixed:** insets refused on a turned output (transform) were only written in
+  the log. The error overlay is now shown too.
+- **Changed:** `above_cursor` now works on `top` and `overlay` layers only (see
+  below).
 
-- The same build moves by 2 to 3 ms/s from one series to the next: only the
-  last case is clearly above the noise.
+Measured **in a VM**: CPU time in ms per second, median of 3 runs of 15 s,
+with the demo insets (scripts not in this repository), before → after.
+*Hyprland*: Hyprland in the VM. *QEMU*: the threads of QEMU on the host, outside
+the virtual CPUs: with virgl, they run the OpenGL calls of the VM on the driver
+of the host.
+
+| Case | Hyprland | QEMU | Frames per second of the client |
+|---|---|---|---|
+| The cursor moving in circles (a fake absolute mouse, 125 Hz) | 41.2 → 40.0 | 90.6 → 88.5 | – |
+| An `in_insets` bar redrawn at every frame, nothing else on screen | 38.1 → 34.9 | 111.8 → 108.0 | 59 → 59 |
+| The same bar, with 4 still windows on the desktop | 46.0 → 34.8 | 122.3 → 108.8 | 63 → 63 |
+
+- Before: `third-iteration-final`. After: this version, built before the
+  fixes of both reviews.
+- The same build moves by 2 to 3 ms/s from one series to the next in the
+  Hyprland column: only the last case is clearly above the noise. The noise of
+  the QEMU column was not measured.
+- The method is weak: 3 runs per version, the two versions were not measured
+  in turn, and the spread is not given.
 - The work of the GPU could not be measured in this VM. From the code, not
   measured: before, a frame of the bar redrew the whole desktop
   (1230×750 px); now it redraws only the margins and their layers.
@@ -86,7 +116,7 @@ hl.monitor({ output = "DP-1", mode = "1920x1080", insets = { top = 20, right = 0
              insets_color = "#374151" })
 ```
 
-- Each edge can be set on its own, 0 or more.
+- Each edge can be set on its own, 0 or more. A negative value counts as 0.
 - `insets_color` is the colour of the margins, black by default. It uses the
   colour type of Hyprland (`#rrggbb`, `rgb(…)`, …). Alpha is ignored.
 - Insets that leave no room for the desktop are refused: Hyprland ignores
@@ -120,9 +150,12 @@ hl.layer_rule({ match = { namespace = "^my-bar$" }, in_insets = true })
   edge, and stay empty.
 - The layer is placed in the margin of the edge it is anchored to, as any layer
   is placed on an output: its anchors, size and margins apply inside that
-  margin. It never leaves it: a layer that asks for more is cut to the margin.
+  margin. It never leaves it: a layer that asks for more gets the size of the
+  margin in its configure event, so it is resized, not cut. A layer that its
+  own margins push out of the margin keeps its size, and is not seen.
 - It reserves nothing: the desktop is already smaller.
-- It is drawn over the black of the margin, and cut at its edge.
+- It is drawn over the black of the margin, and its drawing stops at the edge
+  of the margin.
 - The pointer never enters a margin, so the layer cannot be clicked. It is
   meant for look-only layers, like an indicator bar.
 - If its edge has no margin, it is a normal layer again.
@@ -147,16 +180,20 @@ hl.layer_rule({ match = { namespace = "^my-widget$" }, above_cursor = 2 })
 | 1 | Passes under the layer, and is hidden there | Still reach the layer |
 | 2 | Cannot enter the layer | The pointer never gets there |
 
+- It works on `top` and `overlay` layers only. On `bottom` and `background`
+  layers it is ignored: clicks go to the windows first, so such a layer would
+  be drawn over windows that still get the clicks.
 - With 1 or 2, the layer is drawn after everything else: the cursor, the drag
   icon, the popups of other layers and the closing fade of menus pass under it.
 - Its own popups (its menus) are not: they are drawn with the other popups,
   under the cursor, so the cursor can be seen in them.
 - With 1, a layer that should let clicks go through to the window below can
   set an empty input region, as usual in Wayland.
-- With 2, a relative move stops at the edge of the layer, one axis at a time:
-  the pointer slides along the layer and never jumps over it, even when it
-  moves fast. A position inside the layer coming from an absolute device or a
-  warp goes to the nearest edge of the layer that is on an output.
+- With 2, a relative move stops at the first edge of the layer that it
+  crosses, and the pointer slides along that edge. It never jumps over the
+  layer, even when it moves fast, or diagonally near a corner. A position
+  inside the layer coming from an absolute device or a warp goes to the nearest
+  edge of the layer that is on an output.
 - Only shown layers count: a layer hidden by a fullscreen window (a `top`
   layer) or faded out is not an invisible wall.
 - With 2, the layer is a wall on purpose: a layer as wide as the output, in the
@@ -243,18 +280,21 @@ The menu test window (`tools/settings-test/MenuTest.qml`) opens two kinds of men
   at their margin (while the session is locked, only those with `above_lock`).
   The frame damage sent to the output is moved the same way, and the margins
   are added to it (`OpenGL.cpp`, `Renderer.cpp`).
-- A commit of an `in_insets` layer schedules a frame of its output
-  (`LayerSurface.cpp`).
+- A commit of an `in_insets` layer only schedules a frame of its output, and
+  damages nothing (`LayerSurface.cpp`).
 - `in_insets` layers are skipped by the normal pass and by the hit tests. In
   `arrangeLayerArray()`, the normal placement code places them with their
-  margin as bounds, then cuts them to it, and they reserve nothing.
+  margin as bounds, then shrinks their box to it (a layer pushed out keeps its
+  size), and they reserve nothing.
 - `insets_color` is a field of the monitor rule. A change of colour only is a
-  soft change of the rule. In `CMonitor::applyMonitorRule()`, insets that leave
-  a desktop of 0 px or less are ignored, with an error.
+  soft change of the rule. In `CMonitor::applyMonitorRule()`, insets on a
+  turned output, or that leave a desktop of 0 px or less, are ignored, with the
+  error overlay.
 - The cursor: `getCursorPosForMonitor()` adds the insets. In `CPointerManager`,
   a cursor that would reach a margin switches to the painted cursor, and back
   to the plane when it leaves.
-- `warpAbsolute()` maps absolute devices on the whole images, margins included.
+- `warpAbsolute()` maps absolute devices on the whole images, margins included,
+  and `CMonitor::touchPos()` does the same for touch screens.
 - `wl_output.geometry` sends the physical size of the desktop part of the
   screen, in proportion with the insets (`Output.cpp`).
 - Outputs with insets block direct scanout.
@@ -262,9 +302,10 @@ The menu test window (`tools/settings-test/MenuTest.qml`) opens two kinds of men
   software cursor (`renderAboveCursorLayers()`, `Renderer.cpp`). Their popups
   stay in the normal popup pass. In
   `CPointerManager`, the check that switches to the painted cursor near a
-  margin also looks at these layers. With the value 2, `move()` clips the
-  motion against their boxes, and `warpTo()` and `warpAbsolute()` push a
-  position out of them.
+  margin also looks at these layers. With the value 2, `move()` stops the
+  motion at the first edge of their boxes that it crosses, and `warpTo()` and
+  `warpAbsolute()` push a position out of them. `CLayerSurface::aboveCursor()`
+  gives 0 for layers under `top`.
 
 ## Try it
 
@@ -332,6 +373,13 @@ below were not run again, except the ones in this table.
 | After the review fixes: warps into two overlapping `above_cursor = 2` layers, 4 points | Always outside of both layers, at the nearest free edge | script |
 | After the review fixes: `transform = 1` given with `hl.monitor` to the output with the demo insets, then `transform = 0` | Insets refused while it is turned (1280×800), back to 1230×750 after | script |
 | After the review fixes: the absolute pointer, warps, the screenshot and the demo bar again | As above | script |
+| After the second review: a fake relative mouse (uinput), a move into an `above_cursor = 2` layer from its left, then a large diagonal move that starts near its top left corner, outside it | Stopped at the edge of the layer (299, 350). The diagonal move slides along its top edge (y = 299) | script |
+| After the second review: an `above_cursor = 2` rule on a `bottom` layer, and a warp inside it | Ignored: the pointer stays where it was sent (400, 350) | script |
+| After the second review: an `in_insets` bar that its own margins push out of its margin | It is configured, and keeps its size (1230×20) | script |
+| After the second review: a fake touch screen (uinput), touches at the centre of the screen, in the left margin, and near the bottom right corner in the bottom margin | At the centre of the desktop (590, 380), at its left edge (0, 380), at its bottom edge (1217, 749) | script |
+| After the second review: `left = -50` given with `hl.monitor` | Counts as 0: the desktop is 1280×750 | script |
+| After the second review: `transform = 1` given to the output with the demo insets, then a reload | Insets refused, with the error overlay (its red in a screenshot). After the reload: 1230×750, no overlay | script |
+| After the second review: earlier script tests again: the absolute mouse and warps on an `above_cursor = 2` layer, warps into two overlapping layers, the transform | Unchanged | script |
 
 ### Colour, free placement in a margin, insets too large, physical size
 
@@ -394,9 +442,10 @@ tested with `AQ_NO_ATOMIC=1`.
 
 ## Known limits of this POC
 
-- Rotated outputs (transform): insets are ignored, with an error in the log.
+- Turned outputs (transform): insets are ignored, with the error overlay.
 - Only the main surface of an `in_insets` layer is drawn: no subsurfaces, no
-  popups, no animations or effects.
+  popups, no animations or effects. Its whole buffer is drawn: the source box
+  of `wp_viewporter` and the buffer transform are ignored (read in the code).
 - The margins are repainted and sent as damage on every frame. It is simple,
   but does a bit of extra work.
 - A screen shader set by the user is not applied to the margins and to
@@ -405,12 +454,17 @@ tested with `AQ_NO_ATOMIC=1`.
 - A tablet mapped to one output, with a margin on the side of a neighbouring
   output, may move the cursor onto that output. Absolute devices need the whole
   images side by side, while relative mice need the desktops to touch.
-- Touch screens: `Touch.cpp` has its own mapping, not changed. Not tested.
+- Touch screens were tested with a fake touch screen only. Touch is not
+  blocked by `above_cursor = 2`: a touch on such a layer reaches it (read in
+  the code).
 - Right after `hl.monitor` is applied again, the cursor stays painted until the
   next move. Probably because the patch only checks whether the cursor touches a
   margin when the cursor moves (read in the code, not checked).
 - `hyprctl monitors` shows the reduced size as the resolution and does not
   show the insets.
+- Direct scanout is blocked under the reason used for a transform
+  (`DS_BLOCK_TRANSFORM`), so `directScanoutBlockedBy` in `hyprctl monitors` is
+  misleading (read in the code).
 - Tools that arrange outputs with `wlr-output-management` (such as wdisplays or
   kanshi) get the native mode, as this protocol describes the device. They may
   think the output is larger than its desktop (read in the code, not tested).
@@ -421,7 +475,10 @@ tested with `AQ_NO_ATOMIC=1`.
 - `above_cursor = 2` blocks the box of the layer, not its input region, and not
   its popups.
 - A popup that overlaps an `above_cursor` layer (its own or another one) is
-  drawn under it.
+  drawn under it, but still gets the clicks there: popups of layers are tested
+  before the layers (read in the code).
+- Hyprland's notifications and its error overlay are drawn under
+  `above_cursor` layers (read in the code).
 - When an `above_cursor` layer appears or moves under a cursor that does not
   move, the cursor stays on the plane, over the layer, until its next move
   (same check as for the margins, read in the code).
@@ -445,5 +502,6 @@ tested with `AQ_NO_ATOMIC=1`.
   probably drawn without the colour management of the output (read in the
   code, not tested).
 - No unit or `hyprtester` tests, and no wiki page.
-- Not tested: real hardware, multi-GPU, HDR, screen sharing, mirrored outputs,
-  a real lock screen app such as hyprlock.
+- Not tested: a client that stays connected while the insets change
+  (`wayland-info` connects after the change), real hardware, multi-GPU, HDR,
+  screen sharing, mirrored outputs, a real lock screen app such as hyprlock.
