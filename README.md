@@ -8,6 +8,11 @@
 > made as a demonstration. It is not a pull request and will not
 > be maintained.
 
+> **Plugins (December 2026).** These features can now be tried without
+> building Hyprland: two plugins for Hyprland 0.57.2, hyprunderscan and
+> hyprontop, in [pxhq/hyprland-insets-plugins](https://github.com/pxhq/hyprland-insets-plugins).
+> They were also written by Claude, and tested in a VM only.
+
 Patch against **Hyprland v0.57.2**: 23 files, +417 / −41 lines.
 
 This branch holds the latest version. Older ones are kept on their own branches:
