@@ -493,7 +493,10 @@ tested with `AQ_NO_ATOMIC=1`.
   pointer out, and a layer on an output that is turned off (DPMS) still blocks
   (read in the code).
 - `above_cursor` was tested with one output only, and not with pointer
-  constraints (games that lock or confine the pointer).
+  constraints (games that lock or confine the pointer). While a client locks
+  the pointer inside an `above_cursor = 2` layer, `warpTo()` still pushes it
+  out of the layer, away from where the client locked it (read in the code
+  while making the plugins).
 - Only scale 1 was tested. Insets are in output pixels.
 - With a fractional scale, the size of the desktop (not of the mode) must
   divide by the scale; if it does not, Hyprland picks a scale close to it, as
